@@ -1,0 +1,395 @@
+---
+title: "Model 3: Cross-Wave Stability (MIDUS 2 / MIDUS 3), All Available Eligible Participants"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About this script
+
+Joint models of individual stability across MIDUS 2 and MIDUS 3 in (3a)
+average daily sleep duration and (3b) day-to-day sleep variability.
+
+**What changed and why.** The original script kept only participants who
+met the full-time, standard-shift criteria in *both* waves (169
+participants). Dropping everyone observed in only one wave means the
+estimates are unbiased only if being observed in both waves is unrelated
+to sleep (essentially missing completely at random), even though the
+manuscript states a missing-at-random (MAR) assumption.
+
+Here, eligibility is applied wave by wave:
+
+- A participant's MIDUS 2 diary days are included if they met the
+  employment criteria at MIDUS 2.
+- A participant's MIDUS 3 diary days are included if they met the
+  employment criteria at MIDUS 3.
+- Participants do **not** need data at both waves.
+
+Participants observed in one wave contribute to that wave's mean,
+variance, and scale estimates. Their unobserved wave is handled by the
+model's bivariate random-effect distribution, so inference is valid
+under MAR: whether a participant is observed in a wave depends only on
+observed information. The cross-wave correlations are still identified
+mainly by participants observed in both waves.
+
+Sampler settings:
+
+- Model 3a: 4000 iterations (2000 warmup), as in the original script.
+- Model 3b: 16000 iterations (4000 warmup), raised from the original
+  script's 4000 (2000 warmup) for this sample.
+- Both models: `adapt_delta = 0.99`, as in the original script.
+
+Check the convergence table below before using any estimates.
+
+Run the MIDUS 2 and MIDUS 3 structuring scripts first.
+
+# Packages, data, and helper functions
+
+```{r}
+library(dplyr)
+library(brms)
+
+M2_sample <- readRDS("../midus_2/M2_analysis_data_fulltime_standard.rds")
+M3_sample <- readRDS("../midus_3/M3_analysis_data_fulltime_standard.rds")
+
+model_output_dir <- "model_fits_cross_wave"
+dir.create(model_output_dir, showWarnings = FALSE, recursive = TRUE)
+
+# Prereg convergence criteria: R-hat < 1.01, bulk and tail ESS > 1000,
+# and 0 divergent transitions (population-level, SD, and correlation
+# parameters)
+check_convergence <- function(fit) {
+  draws_summary <- posterior::summarise_draws(
+    as_draws_df(fit, variable = "^(b_|sd_|cor_|sigma$)", regex = TRUE),
+    "rhat", "ess_bulk", "ess_tail"
+  )
+
+  tibble(
+    max_rhat = max(draws_summary$rhat, na.rm = TRUE),
+    min_bulk_ess = min(draws_summary$ess_bulk, na.rm = TRUE),
+    min_tail_ess = min(draws_summary$ess_tail, na.rm = TRUE),
+    divergent = sum(nuts_params(fit, pars = "divergent__")$Value)
+  ) %>%
+    mutate(
+      meets_prereg = max_rhat < 1.01 & min_bulk_ess > 1000 &
+        min_tail_ess > 1000 & divergent == 0
+    )
+}
+
+# Prereg assumption check: Q-Q plot of level-1 residuals
+check_residual_normality <- function(fit, label) {
+  resid_est <- residuals(
+    fit,
+    method = "posterior_predict"
+  )[, "Estimate"]
+
+  qqnorm(
+    resid_est,
+    main = paste0(label, ": Level-1 residual Q-Q plot")
+  )
+
+  qqline(resid_est)
+}
+
+# Both samples are already restricted to full-time, standard shift
+# (each wave's eligibility is applied in its own structuring script)
+stopifnot(
+  all(M2_sample$is_fulltime == 1),
+  all(M2_sample$is_standard_shift == 1),
+  all(M3_sample$is_fulltime == 1),
+  all(M3_sample$is_standard_shift == 1)
+)
+```
+
+# Building the MIDUS 2 / MIDUS 3 sample (all eligible participants)
+
+Every participant who met the employment criteria in at least one wave is
+included, with the diary days from each wave in which they were eligible.
+MIDUS 3 participants keep their MIDUS 2 `id`, so the same person is
+linked across waves.
+
+```{r}
+long_data <- bind_rows(
+  M2_sample %>%
+    transmute(id, weekend, sleep_next_night_minutes, wave = 1),
+  M3_sample %>%
+    transmute(id, weekend, sleep_next_night_minutes, wave = 2)
+)
+
+long_data$wave <- factor(
+  long_data$wave,
+  levels = c(1, 2),
+  labels = c("MIDUS2", "MIDUS3")
+)
+
+# Which waves each participant contributes
+wave_pattern <- long_data %>%
+  distinct(id, wave) %>%
+  group_by(id) %>%
+  summarise(
+    pattern = case_when(
+      n() == 2 ~ "Both waves",
+      any(wave == "MIDUS2") ~ "MIDUS 2 only",
+      TRUE ~ "MIDUS 3 only"
+    ),
+    .groups = "drop"
+  )
+
+cat(
+  "Full-time/standard-shift participants:\n",
+  "  MIDUS 2:", n_distinct(M2_sample$id), "\n",
+  "  MIDUS 3:", n_distinct(M3_sample$id), "\n",
+  "  In either wave (this analysis):", n_distinct(long_data$id), "\n"
+)
+
+# QC: participants by wave pattern (expected 169 both, 487 MIDUS 2 only,
+# 110 MIDUS 3 only; 766 total)
+wave_pattern %>% count(pattern)
+
+# QC: rows per wave, and rows the model will use (brms drops rows with a
+# missing outcome or weekend value)
+table(long_data$wave, useNA = "ifany")
+
+long_data %>%
+  filter(!is.na(sleep_next_night_minutes), !is.na(weekend)) %>%
+  count(wave, name = "rows_used_in_model")
+```
+
+# Sample description
+
+Age and sex are at the participant level; sleep is at the diary-day
+level. Each wave is described for everyone eligible at that wave, and
+then split by whether the participant was also eligible at the other
+wave. The split shows how participants observed in both waves differ
+from those observed in one.
+
+```{r}
+sample_by_wave <- bind_rows(
+  MIDUS2 = M2_sample,
+  MIDUS3 = M3_sample,
+  .id = "wave"
+) %>%
+  left_join(wave_pattern, by = "id", relationship = "many-to-one")
+
+# Participant level: age at each wave, and sex
+participant_summary <- function(data) {
+  data %>%
+    summarise(
+      participants = n(),
+      age_mean = mean(age, na.rm = TRUE),
+      age_sd = sd(age, na.rm = TRUE),
+      age_min = min(age, na.rm = TRUE),
+      age_max = max(age, na.rm = TRUE),
+      n_female = sum(sex == 1, na.rm = TRUE),
+      percent_female = mean(sex == 1, na.rm = TRUE) * 100,
+      .groups = "drop"
+    ) %>%
+    as.data.frame()
+}
+
+sample_by_wave %>%
+  distinct(wave, id, age, sex) %>%
+  group_by(wave) %>%
+  participant_summary()
+
+sample_by_wave %>%
+  distinct(wave, pattern, id, age, sex) %>%
+  group_by(wave, pattern) %>%
+  participant_summary()
+
+# Diary-day level: sleep, with between-person SD (SD of person means) and
+# within-person SD (SD of deviations from each person's own mean)
+sleep_summary <- function(data) {
+  data %>%
+    summarise(
+      sleep_observations = n(),
+      sleep_mean = mean(sleep_next_night_minutes),
+      sleep_sd = sd(sleep_next_night_minutes),
+      sleep_median = median(sleep_next_night_minutes),
+      between_person_sd = sd(person_mean[!duplicated(id)]),
+      within_person_sd = sd(deviation),
+      .groups = "drop"
+    ) %>%
+    as.data.frame()
+}
+
+sleep_days <- sample_by_wave %>%
+  filter(!is.na(sleep_next_night_minutes)) %>%
+  group_by(wave, id) %>%
+  mutate(
+    person_mean = mean(sleep_next_night_minutes),
+    deviation = sleep_next_night_minutes - person_mean
+  ) %>%
+  ungroup()
+
+sleep_days %>% group_by(wave) %>% sleep_summary()
+
+sleep_days %>% group_by(wave, pattern) %>% sleep_summary()
+```
+
+# Model 3a: stability of average daily sleep duration
+
+Same specification as the original script. Each wave gets its own mean
+(`0 + wave`). The two waves' random intercepts are allowed to correlate,
+and that correlation is the stability estimate. Each person also has a
+wave-specific random scale on `sigma`. The scale effects are uncorrelated
+here (`||`); Model 3b adds their correlations. Participants observed in
+one wave have a random intercept for the other wave too; its posterior
+comes from the bivariate distribution, given their observed wave.
+
+```{r}
+bf_model_3a <- bf(
+  sleep_next_night_minutes ~ 0 + wave + weekend + (0 + wave | id),
+  sigma ~ 0 + wave + (0 + wave || id)
+)
+
+fit_3a <- brm(
+  bf_model_3a,
+  data = long_data,
+  family = gaussian(),
+  chains = 4,
+  iter = 4000,
+  warmup = 2000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  control = list(adapt_delta = 0.99),
+  # New file name so the panel-only fit is not overwritten
+  file = file.path(model_output_dir, "model_3a_stability_m2_m3_all_available"),
+  file_refit = "never"
+)
+
+summary(fit_3a, prob = 0.9)
+
+# Random-intercept correlation (90% credible interval)
+vc_3a <- VarCorr(
+  fit_3a,
+  probs = c(0.05, 0.95)
+)
+
+vc_3a$id$cor["waveMIDUS2", c("Estimate", "Q5", "Q95"), "waveMIDUS3"]
+```
+
+# Model 3b: stability of day-to-day sleep variability
+
+Same specification as the original script. The shared `c` tag correlates
+all four random effects; the MIDUS 2 scale vs. MIDUS 3 scale correlation
+is the stability of day-to-day variability.
+
+```{r}
+bf_model_3b <- bf(
+  sleep_next_night_minutes ~ 0 + wave + weekend + (0 + wave | c | id),
+  sigma ~ 0 + wave + (0 + wave | c | id)
+)
+
+fit_3b <- brm(
+  bf_model_3b,
+  data = long_data,
+  family = gaussian(),
+  chains = 4,
+  # Raised from 4000 iterations (2000 warmup) in the original script
+  iter = 16000,
+  warmup = 4000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  control = list(adapt_delta = 0.99),
+  # New file name so the panel-only fit is not overwritten
+  file = file.path(model_output_dir, "model_3b_stability_m2_m3_all_available"),
+  file_refit = "never"
+)
+
+summary(fit_3b, prob = 0.9)
+
+vc_3b <- VarCorr(
+  fit_3b,
+  probs = c(0.05, 0.95)
+)
+
+# Full 4 x 4 correlation matrix (point estimates)
+vc_3b$id$cor[, "Estimate", ]
+
+# Stability in average sleep (90% credible interval)
+vc_3b$id$cor["waveMIDUS2", c("Estimate", "Q5", "Q95"), "waveMIDUS3"]
+
+# Stability in day-to-day sleep variability (90% credible interval)
+vc_3b$id$cor["sigma_waveMIDUS2", c("Estimate", "Q5", "Q95"), "sigma_waveMIDUS3"]
+```
+
+# Model diagnostics (prereg convergence and residual checks)
+
+```{r}
+models <- list(
+  fit_3a = fit_3a,
+  fit_3b = fit_3b
+)
+
+sapply(models, nobs)
+
+# Participants in each fitted model, by wave pattern (confirms that
+# one-wave participants were not dropped during fitting)
+lapply(models, function(fit) {
+  fit$data %>%
+    distinct(id, wave) %>%
+    count(id, name = "waves") %>%
+    count(waves, name = "participants")
+})
+
+# Convergence: every row should show meets_prereg = TRUE
+bind_rows(lapply(models, check_convergence), .id = "model")
+```
+
+```{r}
+for (model_name in names(models)) {
+  check_residual_normality(models[[model_name]], model_name)
+}
+```
+
+# Comparison with the panel-only analysis
+
+Reads the panel-only fits saved by `Model3_stability_m2_m3.Rmd` (if they
+exist in `model_fits_cross_wave/`) and puts the key estimates side by
+side. Nothing is refit.
+
+```{r}
+panel_paths <- c(
+  fit_3a = file.path(model_output_dir, "model_3a_stability_m2_m3.rds"),
+  fit_3b = file.path(model_output_dir, "model_3b_stability_m2_m3.rds")
+)
+
+key_estimates <- function(fit) {
+  vc <- VarCorr(fit, probs = c(0.05, 0.95))$id
+  rows <- list(
+    sd_intercept_MIDUS2 = vc$sd["waveMIDUS2", c("Estimate", "Q5", "Q95")],
+    sd_intercept_MIDUS3 = vc$sd["waveMIDUS3", c("Estimate", "Q5", "Q95")],
+    cor_intercept_M2_M3 = vc$cor["waveMIDUS2", c("Estimate", "Q5", "Q95"), "waveMIDUS3"]
+  )
+  if ("sigma_waveMIDUS2" %in% dimnames(vc$cor)[[1]]) {
+    rows$cor_scale_M2_M3 <-
+      vc$cor["sigma_waveMIDUS2", c("Estimate", "Q5", "Q95"), "sigma_waveMIDUS3"]
+  }
+  out <- as.data.frame(do.call(rbind, rows))
+  out$participants <- n_distinct(fit$data$id)
+  out$observations <- nobs(fit)
+  round(out, 3)
+}
+
+if (all(file.exists(panel_paths))) {
+  panel_fits <- lapply(panel_paths, readRDS)
+  for (m in names(models)) {
+    cat("\n====", m, "====\n-- Panel only (both waves required):\n")
+    print(key_estimates(panel_fits[[m]]))
+    cat("-- All available eligible participants:\n")
+    print(key_estimates(models[[m]]))
+  }
+} else {
+  message("Panel-only fits not found in ", model_output_dir,
+          "; run Model3_stability_m2_m3.Rmd first to compare.")
+}
+```
+
+# Session info
+
+```{r}
+sessionInfo()
+```

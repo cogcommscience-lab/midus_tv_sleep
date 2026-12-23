@@ -1,0 +1,648 @@
+---
+title: "MIDUS 3 Models: Siblings and Twins Excluded"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About this script
+
+**Sensitivity analysis (supplement; not preregistered).** Full-time,
+standard-shift participants, excluding the sibling and twin subsamples.
+
+Fits Models 1a, 1a + weekend, 1b, 2a, and 2b (raw TV; preregistered),
+plus Model 2b with log1p TV (secondary; not preregistered). Run
+`M3_data_structuring.Rmd` first. Fitted models and LOO objects are
+cached in `model_fits_m3/no_sibtwin/`, so re-knitting reloads them
+instead of refitting.
+
+Sampler settings start from those that converged in the primary
+analysis for this wave (or in this sample's earlier run, if higher).
+4000 iterations (2000 warmup): `model_1b`, `model_2a`, `model_2b`, `model_2b_log`, `model_2a_tv_complete`.
+`adapt_delta = 0.99`: `model_2b_log`, `model_2a`, `model_2a_tv_complete`.
+`adapt_delta = 0.999`: `model_1b`, `model_2b` (divergent transitions at 0.99; beyond the prereg's stated step).
+All other models use the preregistered 4 chains x 2000 iterations
+(1000 warmup). If the diagnostics table shows bulk or tail ESS <= 1000
+or any divergent transitions, double `iter`/`warmup` or set
+`adapt_delta = 0.99` for that model, per the prereg.
+
+# Packages, data, and helper functions
+
+```{r}
+library(dplyr)
+library(brms)
+
+M3_sample <- readRDS("M3_analysis_data_no_sibtwin.rds")
+
+# Weekend is missing for diary days with no recorded weekday. Dropping
+# those rows keeps every model (with or without weekend) on the same
+# rows, which loo_compare() requires
+M3_sample <- M3_sample %>%
+  filter(!is.na(weekend))
+
+model_output_dir <- "model_fits_m3/no_sibtwin"
+dir.create(model_output_dir, showWarnings = FALSE, recursive = TRUE)
+
+tag <- "no_sibtwin"
+
+# Computes LOO once and caches it to disk
+get_loo <- function(model, path) {
+  if (file.exists(path)) {
+    readRDS(path)
+  } else {
+    loo_result <- loo(model, moment_match = TRUE)
+    saveRDS(loo_result, path)
+    loo_result
+  }
+}
+
+# Prereg convergence criteria: R-hat < 1.01, bulk and tail ESS > 1000,
+# and 0 divergent transitions (population-level, SD, and correlation
+# parameters)
+check_convergence <- function(fit) {
+  draws_summary <- posterior::summarise_draws(
+    as_draws_df(fit, variable = "^(b_|sd_|cor_|sigma$)", regex = TRUE),
+    "rhat", "ess_bulk", "ess_tail"
+  )
+
+  tibble(
+    max_rhat = max(draws_summary$rhat, na.rm = TRUE),
+    min_bulk_ess = min(draws_summary$ess_bulk, na.rm = TRUE),
+    min_tail_ess = min(draws_summary$ess_tail, na.rm = TRUE),
+    divergent = sum(nuts_params(fit, pars = "divergent__")$Value)
+  ) %>%
+    mutate(
+      meets_prereg = max_rhat < 1.01 & min_bulk_ess > 1000 &
+        min_tail_ess > 1000 & divergent == 0
+    )
+}
+
+# Prereg assumption check: Q-Q plot of level-1 residuals
+check_residual_normality <- function(fit, label) {
+  resid_est <- residuals(
+    fit,
+    method = "posterior_predict"
+  )[, "Estimate"]
+
+  qqnorm(
+    resid_est,
+    main = paste0(label, ": Level-1 residual Q-Q plot")
+  )
+
+  qqline(resid_est)
+}
+```
+
+# Descriptive statistics
+
+Sleep, TV, and weekend are summarized at the diary-day level; age and sex
+at the participant level.
+
+```{r}
+# Outcome and TV predictors (diary-day level)
+M3_sample %>%
+  summarise(
+    sleep_mean = mean(sleep_next_night_minutes, na.rm = TRUE),
+    sleep_sd = sd(sleep_next_night_minutes, na.rm = TRUE),
+    sleep_min = min(sleep_next_night_minutes, na.rm = TRUE),
+    sleep_max = max(sleep_next_night_minutes, na.rm = TRUE),
+    sleep_missing = sum(is.na(sleep_next_night_minutes)),
+
+    tv_mean = mean(tv_duration_minutes, na.rm = TRUE),
+    tv_sd = sd(tv_duration_minutes, na.rm = TRUE),
+    tv_min = min(tv_duration_minutes, na.rm = TRUE),
+    tv_max = max(tv_duration_minutes, na.rm = TRUE),
+    tv_missing = sum(is.na(tv_duration_minutes)),
+
+    tv_log_mean = mean(tv_duration_minutes_log, na.rm = TRUE),
+    tv_log_sd = sd(tv_duration_minutes_log, na.rm = TRUE),
+    tv_log_missing = sum(is.na(tv_duration_minutes_log))
+  ) %>%
+  as.data.frame()
+
+# Weekend (diary-day level)
+M3_sample %>%
+  count(weekend)
+
+# Age (participant level)
+M3_sample %>%
+  distinct(id, age) %>%
+  summarise(
+    age_mean = mean(age, na.rm = TRUE),
+    age_sd = sd(age, na.rm = TRUE),
+    age_min = min(age, na.rm = TRUE),
+    age_max = max(age, na.rm = TRUE),
+    age_missing = sum(is.na(age))
+  )
+
+# Sex (participant level; 0 = male, 1 = female)
+M3_sample %>%
+  distinct(id, sex) %>%
+  count(sex)
+```
+
+# Sample characteristics
+
+```{r}
+# Analytic sample
+M3_sample %>%
+  summarise(
+    total_rows = n(),
+    participants = n_distinct(id),
+    missing_next_sleep = sum(is.na(sleep_next_night_minutes)),
+    usable_for_model = sum(!is.na(sleep_next_night_minutes)),
+    usable_participants = n_distinct(
+      id[!is.na(sleep_next_night_minutes)]
+    )
+  ) %>%
+  as.data.frame()
+
+# Employment / shift (confirms the sample definition)
+M3_sample %>%
+  distinct(id, is_fulltime, is_standard_shift) %>%
+  summarise(
+    percent_fulltime = mean(is_fulltime == 1) * 100,
+    percent_standard_shift = mean(is_standard_shift == 1) * 100
+  ) %>%
+  as.data.frame()
+
+# Health conditions (participant level)
+M3_sample %>%
+  distinct(id, head_injury, neurological_disorder, chronic_sleep_problem) %>%
+  summarise(
+    n = n(),
+    head_injury_n = sum(head_injury == 1, na.rm = TRUE),
+    head_injury_percent = mean(head_injury == 1, na.rm = TRUE) * 100,
+    neurological_disorder_n = sum(neurological_disorder == 1, na.rm = TRUE),
+    neurological_disorder_percent = mean(neurological_disorder == 1, na.rm = TRUE) * 100,
+    chronic_sleep_problem_n = sum(chronic_sleep_problem == 1, na.rm = TRUE),
+    chronic_sleep_problem_percent = mean(chronic_sleep_problem == 1, na.rm = TRUE) * 100
+  ) %>%
+  as.data.frame()
+
+# Family structure
+M3_sample %>%
+  distinct(id, M2FAMNUM) %>%
+  count(M2FAMNUM, name = "family_size") %>%
+  summarise(
+    n_families = n(),
+    n_singleton_families = sum(family_size == 1),
+    n_multi_member_families = sum(family_size > 1),
+    max_family_size = max(family_size)
+  )
+
+# Diary compliance: days with an observed next-night sleep report
+M3_sample %>%
+  group_by(id) %>%
+  summarise(diary_days = sum(!is.na(sleep_next_night_minutes))) %>%
+  summarise(
+    mean_diary_days = mean(diary_days),
+    median_diary_days = median(diary_days),
+    min_diary_days = min(diary_days),
+    max_diary_days = max(diary_days)
+  )
+```
+
+# Model 1a: unconditional means model
+
+```{r}
+message("Fitting model_1a (", tag, ")")
+model_1a <- brm(
+  sleep_next_night_minutes ~ 1 + (1 | id),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  iter = 2000,
+  warmup = 1000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(model_output_dir, paste0("model_1a_", tag, "_m3")),
+  file_refit = "never"
+)
+
+summary(model_1a, prob = 0.9)
+
+# ICC
+variance_components_1a <- VarCorr(model_1a)
+
+between_person_var_1a <- variance_components_1a$id$sd[1, "Estimate"]^2
+residual_var_1a <- variance_components_1a$residual__$sd[1, "Estimate"]^2
+icc_1a <- between_person_var_1a /
+  (between_person_var_1a + residual_var_1a)
+
+fixef(model_1a, probs = c(0.05, 0.95))
+
+between_person_var_1a
+residual_var_1a
+icc_1a
+```
+
+# Model 1a with weekend control
+
+```{r}
+message("Fitting model_weekend (", tag, ")")
+model_weekend <- brm(
+  sleep_next_night_minutes ~ 1 + weekend + (1 | id),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  iter = 2000,
+  warmup = 1000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(model_output_dir, paste0("model_weekend_", tag, "_m3")),
+  file_refit = "never"
+)
+
+summary(model_weekend, prob = 0.9)
+
+# ICC
+variance_components_weekend <- VarCorr(model_weekend)
+
+between_person_var_weekend <- variance_components_weekend$id$sd[1, "Estimate"]^2
+residual_var_weekend <- variance_components_weekend$residual__$sd[1, "Estimate"]^2
+icc_weekend <- between_person_var_weekend /
+  (between_person_var_weekend + residual_var_weekend)
+
+fixef(model_weekend, probs = c(0.05, 0.95))
+
+between_person_var_weekend
+residual_var_weekend
+icc_weekend
+```
+
+# Comparing Model 1a and the weekend-control model
+
+The weekend indicator is retained in all later models regardless of this
+comparison (prereg).
+
+```{r}
+loo_1a <- get_loo(model_1a, file.path(model_output_dir, paste0("loo_1a_", tag, "_m3.rds")))
+loo_weekend <- get_loo(model_weekend, file.path(model_output_dir, paste0("loo_weekend_", tag, "_m3.rds")))
+
+loo_compare(list(model_1a = loo_1a, model_weekend = loo_weekend))
+```
+
+# Model 1b: person-specific residual variance (random scale)
+
+`sigma ~ 1 + (1 | q | id)` lets the residual variance differ by person;
+the shared `q` tag estimates the intercept-scale correlation.
+
+```{r}
+message("Fitting model_1b (", tag, ")")
+model_1b <- brm(
+  bf(
+    sleep_next_night_minutes ~ 1 + weekend + (1 | q | id),
+    sigma ~ 1 + (1 | q | id)
+  ),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled, as in the primary analysis (bulk ESS < 1000
+  # at 2000 iterations there)
+  iter = 4000,
+  warmup = 2000,
+  # adapt_delta raised from 0.99 to 0.999 (divergent transitions at
+  # 0.99 in this sample's run; beyond the prereg's stated step)
+  control = list(adapt_delta = 0.999),
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(model_output_dir, paste0("model_1b_", tag, "_m3")),
+  file_refit = "never"
+)
+
+summary(model_1b, prob = 0.9)
+```
+
+# Comparing the weekend-control model and Model 1b
+
+The better-fitting residual structure is carried forward (prereg).
+
+```{r}
+loo_1b <- get_loo(model_1b, file.path(model_output_dir, paste0("loo_1b_", tag, "_m3.rds")))
+
+loo_compare(list(model_weekend = loo_weekend, model_1b = loo_1b))
+```
+
+# Model 2a: age and sex
+
+Age is mean-centered at the participant level.
+
+```{r}
+age_mean <- M3_sample %>%
+  distinct(id, age) %>%
+  summarise(m = mean(age, na.rm = TRUE)) %>%
+  pull(m)
+
+M3_sample <- M3_sample %>%
+  mutate(age_centered = age - age_mean)
+```
+
+```{r}
+message("Fitting model_2a (", tag, ")")
+
+model_2a <- brm(
+  bf(
+    sleep_next_night_minutes ~
+      1 + weekend + age_centered + sex +
+      (1 | q | id),
+
+    sigma ~ 1 + (1 | q | id)
+  ),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled, as in the primary analysis (bulk ESS < 1000
+  # at 2000 iterations there)
+  iter = 4000,
+  warmup = 2000,
+  # Smaller step size for this sample per the prereg (divergent
+  # transitions at default settings in this sample's run)
+  control = list(adapt_delta = 0.99),
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(
+    model_output_dir,
+    paste0("model_2a_", tag, "_m3")
+  ),
+  file_refit = "never"
+)
+
+summary(model_2a, prob = 0.9)
+```
+
+# Model 2b: within- and between-person TV (raw minutes; preregistered)
+
+TV is person-mean centered (`tv_within`), and each person's mean is
+grand-mean centered across participants (`tv_person_mean`).
+
+```{r}
+M3_sample <- M3_sample %>%
+  group_by(id) %>%
+  mutate(
+    tv_person_mean_raw = mean(tv_duration_minutes, na.rm = TRUE),
+    tv_within = tv_duration_minutes - tv_person_mean_raw
+  ) %>%
+  ungroup()
+
+# Equally weighted mean of participants' TV means
+tv_grand_mean <- M3_sample %>%
+  distinct(id, tv_person_mean_raw) %>%
+  summarise(
+    grand_mean = mean(tv_person_mean_raw, na.rm = TRUE)
+  ) %>%
+  pull(grand_mean)
+
+M3_sample <- M3_sample %>%
+  mutate(
+    tv_person_mean = tv_person_mean_raw - tv_grand_mean
+  )
+
+# QC: centered person means should average ~0
+tv_grand_mean
+
+M3_sample %>%
+  distinct(id, tv_person_mean_raw, tv_person_mean) %>%
+  summarise(
+    participants = n(),
+    grand_mean_raw = mean(tv_person_mean_raw),
+    grand_mean_centered = mean(tv_person_mean)
+  )
+```
+
+```{r}
+message("Fitting model_2b (", tag, ")")
+
+model_2b <- brm(
+  bf(
+    sleep_next_night_minutes ~
+      1 + weekend + age_centered + sex +
+      tv_within + tv_person_mean +
+      (1 | q | id),
+
+    sigma ~ 1 + (1 | q | id)
+  ),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled, as in the primary analysis (bulk ESS < 1000
+  # at 2000 iterations there)
+  iter = 4000,
+  warmup = 2000,
+  # Smaller step size, as in the primary analysis (divergent
+  # transitions at default settings there)
+  # adapt_delta raised from 0.99 to 0.999 (1 divergent transition at
+  # 0.99 in this sample's run; beyond the prereg's stated step)
+  control = list(adapt_delta = 0.999),
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(
+    model_output_dir,
+    paste0("model_2b_", tag, "_m3")
+  ),
+  file_refit = "never"
+)
+
+summary(model_2b, prob = 0.9)
+```
+
+# Model 2b with log1p TV (secondary; not preregistered)
+
+```{r}
+M3_sample <- M3_sample %>%
+  group_by(id) %>%
+  mutate(
+    tv_log_person_mean_raw = mean(tv_duration_minutes_log, na.rm = TRUE),
+    tv_log_within =
+      tv_duration_minutes_log - tv_log_person_mean_raw
+  ) %>%
+  ungroup()
+
+tv_log_grand_mean <- M3_sample %>%
+  distinct(id, tv_log_person_mean_raw) %>%
+  summarise(
+    grand_mean = mean(tv_log_person_mean_raw, na.rm = TRUE)
+  ) %>%
+  pull(grand_mean)
+
+M3_sample <- M3_sample %>%
+  mutate(
+    tv_log_person_mean =
+      tv_log_person_mean_raw - tv_log_grand_mean
+  )
+
+# QC: centered person means and within-person deviations should average ~0
+M3_sample %>%
+  distinct(id, tv_log_person_mean_raw, tv_log_person_mean) %>%
+  summarise(
+    participants = n(),
+    grand_mean_raw = mean(tv_log_person_mean_raw, na.rm = TRUE),
+    grand_mean_centered = mean(tv_log_person_mean, na.rm = TRUE)
+  )
+
+M3_sample %>%
+  group_by(id) %>%
+  summarise(
+    mean_tv_log_within = mean(tv_log_within, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  summarise(
+    largest_absolute_mean =
+      max(abs(mean_tv_log_within), na.rm = TRUE)
+  )
+```
+
+```{r}
+message("Fitting model_2b_log (", tag, ")")
+
+model_2b_log <- brm(
+  bf(
+    sleep_next_night_minutes ~
+      1 + weekend + age_centered + sex +
+      tv_log_within + tv_log_person_mean +
+      (1 | q | id),
+
+    sigma ~ 1 + (1 | q | id)
+  ),
+  data = M3_sample,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled, as in the primary analysis (bulk ESS < 1000
+  # at 2000 iterations there)
+  iter = 4000,
+  warmup = 2000,
+  # Smaller step size, as in the primary analysis (divergent
+  # transitions at default settings there)
+  control = list(adapt_delta = 0.99),
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(
+    model_output_dir,
+    paste0("model_2b_log_", tag, "_m3")
+  ),
+  file_refit = "never"
+)
+
+summary(model_2b_log, prob = 0.9)
+```
+
+# Comparing Model 2a, Model 2b, and Model 2b (log)
+
+`loo_compare()` needs every model fit to the same rows. Models 2b and
+2b-log drop rows with missing TV, so Model 2a is refit on that
+TV-complete subset only for these comparisons. The raw vs. log
+comparison is not preregistered.
+
+```{r}
+M3_sample_tv_complete <- M3_sample %>%
+  filter(!is.na(tv_duration_minutes))
+
+message("Fitting model_2a_tv_complete (", tag, ")")
+
+model_2a_tv_complete <- brm(
+  bf(
+    sleep_next_night_minutes ~
+      1 + weekend + age_centered + sex +
+      (1 | q | id),
+    sigma ~ 1 + (1 | q | id)
+  ),
+  data = M3_sample_tv_complete,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled for this sample per the prereg (bulk ESS <= 1000
+  # at 2000 iterations in this sample's run)
+  iter = 4000,
+  warmup = 2000,
+  # Smaller step size for this sample per the prereg (divergent
+  # transitions at default settings in this sample's run)
+  control = list(adapt_delta = 0.99),
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(
+    model_output_dir,
+    paste0("model_2a_tv_complete_", tag, "_m3")
+  ),
+  file_refit = "never"
+)
+
+# QC: all compared models use the same observations
+stopifnot(
+  nobs(model_2a_tv_complete) == nobs(model_2b),
+  nobs(model_2a_tv_complete) == nobs(model_2b_log)
+)
+```
+
+```{r}
+loo_2a_tv_complete <- get_loo(model_2a_tv_complete, file.path(model_output_dir, paste0("loo_2a_tv_complete_", tag, "_m3.rds")))
+loo_2b <- get_loo(model_2b, file.path(model_output_dir, paste0("loo_2b_", tag, "_m3.rds")))
+loo_2b_log <- get_loo(model_2b_log, file.path(model_output_dir, paste0("loo_2b_log_", tag, "_m3.rds")))
+
+# Pareto k diagnostics (after moment matching). All observations should
+# be below 0.7 for the LOO estimates above to be reliable
+loo_list <- list(
+  model_1a = loo_1a,
+  model_weekend = loo_weekend,
+  model_1b = loo_1b,
+  model_2a_tv_complete = loo_2a_tv_complete,
+  model_2b = loo_2b,
+  model_2b_log = loo_2b_log
+)
+
+for (model_name in names(loo_list)) {
+  cat("\n", model_name, "\n")
+  print(loo::pareto_k_table(loo_list[[model_name]]))
+}
+
+# Pareto k summary for reporting
+bind_rows(lapply(loo_list, function(loo_result) {
+  k <- loo::pareto_k_values(loo_result)
+  tibble(
+    n = length(k),
+    n_k_above_0.7 = sum(k > 0.7),
+    percent_k_above_0.7 = mean(k > 0.7) * 100,
+    n_k_above_1 = sum(k > 1),
+    max_k = max(k)
+  )
+}), .id = "model") %>%
+  as.data.frame()
+
+loo_compare(list(model_2a_tv_complete = loo_2a_tv_complete, model_2b = loo_2b))
+loo_compare(list(model_2a_tv_complete = loo_2a_tv_complete, model_2b_log = loo_2b_log))
+loo_compare(list(model_2b = loo_2b, model_2b_log = loo_2b_log))
+```
+
+# Model diagnostics (prereg convergence and residual checks)
+
+```{r}
+models <- list(
+  model_1a = model_1a,
+  model_weekend = model_weekend,
+  model_1b = model_1b,
+  model_2a = model_2a,
+  model_2a_tv_complete = model_2a_tv_complete,
+  model_2b = model_2b,
+  model_2b_log = model_2b_log
+)
+
+# Observations used by each model
+sapply(models, nobs)
+
+# Convergence: every row should show meets_prereg = TRUE
+bind_rows(lapply(models, check_convergence), .id = "model") %>%
+  as.data.frame()
+```
+
+```{r}
+# Level-1 residual normality
+for (model_name in names(models)) {
+  check_residual_normality(models[[model_name]], model_name)
+}
+```
+
+# Session info
+
+```{r}
+sessionInfo()
+```
