@@ -25,14 +25,36 @@ Each script is an R Markdown file (`.Rmd`), posted alongside its knitted
 output (`.html`), so you can read the code and results without running
 anything. In each wave folder:
 
-- `*_data_structuring`: builds the analysis datasets from the ICPSR files.
+- `*_data_structuring`: builds the analysis datasets from the ICPSR files,
+  including the subsamples used by the supplementary analyses.
 - `*_modeling_fulltime_standard`: the primary, preregistered analysis
-  (full-time, standard-shift workers).
+  (full-time, standard-shift workers; RQ1 and RQ2).
+
+The supplementary analyses rerun the same models with one change each:
+
+| Script | Change | Samples |
+|---|---|---|
+| `*_modeling_no_health_conditions` | Excludes participants reporting a head injury, a neurological disorder, or a chronic sleep problem (preregistered secondary analysis 3) | all three |
+| `*_modeling_fulltime_standard_firstday` | Adds a first-diary-day indicator | all three |
+| `*_modeling_tv_watchers` | Keeps only diary days with TV viewing | all three |
+| `*_modeling_no_sibtwin` | Excludes the sibling and twin subsamples | MIDUS 2, MIDUS 3 |
+| `*_modeling_one_per_family` | Keeps one randomly selected participant per family | MIDUS 2, MIDUS 3 |
+
+Apart from preregistered secondary analysis 3, the supplementary analyses
+were not preregistered.
+
+In `cross_wave/`:
+
+- `Model3_stability_m2_m3`: cross-wave stability of each person's average
+  sleep and day-to-day sleep variability, for participants eligible at both
+  MIDUS 2 and MIDUS 3 (preregistered; RQ3).
+- `Model3_stability_m2_m3_all_available`: the same models using everyone
+  eligible at either wave (supplement).
+- `Model4_cross_cohort`: cross-cohort comparisons of the TV–sleep
+  association (preregistered; RQ4).
 
 The figure script is a plain R script (`paper_figures.R`); its outputs
 (PDF and PNG figures) are in `paper_figures/figures/`.
-
-Scripts are added as they are finalized.
 
 ## Data
 
@@ -64,7 +86,9 @@ script's folder, so nothing needs editing.
 
 1. Knit each wave's `*_data_structuring.Rmd` first.
 2. Then knit that wave's modeling scripts, and then the `cross_wave/`
-   scripts.
+   scripts. Knit `Model3_stability_m2_m3.Rmd` before
+   `Model3_stability_m2_m3_all_available.Rmd`, which compares its estimates
+   with the panel-only fits when they exist.
 3. Knit `paper_tables/paper_tables.Rmd` (needs only step 1).
 4. Run `paper_figures/paper_figures.R` from its folder
    (`Rscript paper_figures.R`). It reads the fitted models from step 2.
