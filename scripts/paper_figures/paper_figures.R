@@ -142,7 +142,7 @@ flag_tv_hours_high <- 8
 fig_sizes <- list(
   figure1 = c(width = 7, height = 7.5),
   figure2 = c(width = 7, height = 8),
-  figure3 = c(width = 7, height = 2.8),
+  figure3 = c(width = 7, height = 3.2),
   figure4 = c(width = 7, height = 3.4)
 )
 png_dpi <- 300
@@ -647,11 +647,12 @@ make_figure3 <- function() {
   limits <- range(c(0, summaries$lower, summaries$upper))
   limits <- c(floor(limits[1]) - 0.5, ceiling(limits[2]) + 0.5)
 
+  # Line breaks keep the subtitles and axis title inside each panel
   panels <- list(
-    within = list(title = "A  Within person",
-                  subtitle = "1 h more TV than the participant's own average"),
-    between = list(title = "B  Between person",
-                   subtitle = "1 h more in the participant's average daily TV")
+    within = list(title = "A  Within-person association",
+                  subtitle = "Watching 1 hour more TV than usual\non a given day"),
+    between = list(title = "B  Between-person association",
+                   subtitle = "A 1-hour difference in average daily TV\nviewing between participants")
   )
 
   plots <- lapply(names(panels), function(effect) {
@@ -665,7 +666,7 @@ make_figure3 <- function() {
       labs(
         title = panels[[effect]]$title,
         subtitle = panels[[effect]]$subtitle,
-        x = "Sleep (minutes per hour of TV)",
+        x = "Difference in sleep duration\n(minutes per additional hour of TV)",
         y = NULL
       ) +
       theme_manuscript() +
