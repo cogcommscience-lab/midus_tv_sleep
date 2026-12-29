@@ -740,7 +740,7 @@ variables</h1>
         coalesce(light_duration_minutes, 0)
     ),
 
-    # Social media in minutes (used in the social media supplementary models)
+    # Social media in minutes
     social_media_duration_minutes = case_when(
       is.na(social_media_hours) &amp; is.na(social_media_minutes) ~ NA_real_,
       TRUE ~

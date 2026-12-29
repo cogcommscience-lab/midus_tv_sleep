@@ -271,7 +271,7 @@ MR_daily_prepared <- MR_long %>%
         coalesce(sleep_minutes, 0)
     ),
 
-    # Social media in minutes (used in the social media supplementary models)
+    # Social media in minutes
     social_media_duration_minutes = case_when(
       is.na(social_media_hours) & is.na(social_media_minutes) ~ NA_real_,
       TRUE ~
