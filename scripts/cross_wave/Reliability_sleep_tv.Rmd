@@ -1,0 +1,264 @@
+---
+title: "Reliability of Person-Mean Sleep Duration and TV Viewing"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About this script
+
+Not preregistered. Estimates the ICC and the reliability of each
+participant's mean sleep duration and mean TV viewing across the diary
+week, in the full-time, standard-shift samples of MIDUS 2, MIDUS
+Refresher 1, and MIDUS 3.
+
+- **Sleep:** uses each sample's saved Model 1b fit. Nothing is refit, so
+  knit the three `*_modeling_fulltime_standard.Rmd` scripts first.
+- **TV:** fits the same location-scale model (weekend fixed effect,
+  random intercept, random residual scale, and their correlation) with
+  daily TV minutes as the outcome. Fits are saved in
+  `model_fits_reliability/`, so re-knitting reloads them.
+
+Sampler settings for the TV models: 4000 iterations (2000 warmup) in
+MIDUS 2 and MIDUS Refresher 1. MIDUS 3 had 9 divergent transitions at the
+default `adapt_delta = 0.80` and bulk ESS below 1000 at 4000 iterations,
+so per the preregistered convergence rules it uses `adapt_delta = 0.99`
+and 8000 iterations (4000 warmup). Priors are the brms defaults, as in
+all other models.
+
+# Setup
+
+```{r}
+library(dplyr)
+library(brms)
+library(posterior)
+
+samples <- c(M2 = "MIDUS 2", MR = "MIDUS Refresher 1", M3 = "MIDUS 3")
+
+# Paths are relative to scripts/cross_wave/
+data_paths <- c(
+  M2 = "../midus_2/M2_analysis_data_fulltime_standard.rds",
+  MR = "../midus_refresher/MR_analysis_data_fulltime_standard.rds",
+  M3 = "../midus_3/M3_analysis_data_fulltime_standard.rds"
+)
+
+sleep_fit_paths <- c(
+  M2 = "../midus_2/model_fits_m2/fulltime_standard/model_1b_fulltime_standard_m2.rds",
+  MR = "../midus_refresher/model_fits_mr/fulltime_standard/model_1b_fulltime_standard_mr.rds",
+  M3 = "../midus_3/model_fits_m3/fulltime_standard/model_1b_fulltime_standard_m3.rds"
+)
+
+tv_iter <- c(M2 = 4000, MR = 4000, M3 = 8000)
+tv_warmup <- c(M2 = 2000, MR = 2000, M3 = 4000)
+tv_adapt_delta <- c(M2 = 0.80, MR = 0.80, M3 = 0.99)
+
+model_output_dir <- "model_fits_reliability"
+dir.create(model_output_dir, showWarnings = FALSE)
+
+n_cores <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", unset = "4"))
+
+input_paths <- c(data_paths, sleep_fit_paths)
+missing_inputs <- input_paths[!file.exists(input_paths)]
+if (length(missing_inputs) > 0) {
+  stop(
+    "Missing input file(s), relative to scripts/cross_wave/:\n",
+    paste(" -", missing_inputs, collapse = "\n"),
+    "\nKnit the *_data_structuring and *_modeling_fulltime_standard scripts first."
+  )
+}
+
+analysis_data <- lapply(data_paths, readRDS)
+
+# MIDUS 3: drop diary days with missing weekend, as in the MIDUS 3
+# modeling script (weekend is never missing in MIDUS 2 or the Refresher)
+analysis_data$M3 <- filter(analysis_data$M3, !is.na(weekend))
+stopifnot(!anyNA(analysis_data$M2$weekend), !anyNA(analysis_data$MR$weekend))
+```
+
+# Helper functions
+
+The ICC and reliability are computed at each posterior draw.
+
+- **Between-person variance:** the random-intercept SD squared.
+- **Within-person variance:** brms models log(sigma), so person *i*'s
+  residual variance is `exp(2 * (b_sigma_Intercept + c_i))`, with
+  `c_i ~ Normal(0, sd_sigma^2)`. Its mean across people (a lognormal
+  mean) is `exp(2 * b_sigma_Intercept + 2 * sd_sigma^2)`.
+- **ICC:** `V_between / (V_between + V_within)`.
+- **Reliability of a person mean** (Spearman-Brown), over each sample's
+  observed number of valid days `k_i`:
+  `V_between / (V_between + V_within * mean(1 / k_i))`. This equals the
+  fixed-*k* formula `V_between / (V_between + V_within / k)` at the
+  harmonic mean of `k_i`.
+
+```{r}
+reliability_draws <- function(fit) {
+  k_mean_inverse <- mean(1 / table(fit$data$id))
+
+  as_draws_df(fit, variable = c("b_sigma_Intercept", "sd_id__Intercept", "sd_id__sigma_Intercept")) %>%
+    mutate_variables(
+      between_var = sd_id__Intercept^2,
+      within_var = exp(2 * b_sigma_Intercept + 2 * sd_id__sigma_Intercept^2),
+      icc = between_var / (between_var + within_var),
+      reliability = between_var / (between_var + within_var * k_mean_inverse)
+    ) %>%
+    subset_draws(variable = c("icc", "reliability"))
+}
+
+# Preregistered convergence criteria: R-hat < 1.01, bulk and tail
+# ESS > 1000, and 0 divergent transitions
+check_convergence <- function(fit) {
+  draws_summary <- summarise_draws(
+    as_draws_df(fit, variable = "^(b_|sd_|cor_)", regex = TRUE),
+    "rhat", "ess_bulk", "ess_tail"
+  )
+  tibble(
+    max_rhat = max(draws_summary$rhat),
+    min_bulk_ess = min(draws_summary$ess_bulk),
+    min_tail_ess = min(draws_summary$ess_tail),
+    divergent = sum(nuts_params(fit, pars = "divergent__")$Value)
+  ) %>%
+    mutate(meets_criteria = max_rhat < 1.01 & min_bulk_ess > 1000 &
+             min_tail_ess > 1000 & divergent == 0)
+}
+
+summarise_fit <- function(fit) {
+  list(
+    participants = n_distinct(fit$data$id),
+    diary_days = nobs(fit),
+    draws = reliability_draws(fit),
+    convergence = check_convergence(fit)
+  )
+}
+```
+
+# Sleep: saved Model 1b fits
+
+Each fit is checked against the primary analysis before its draws are
+used.
+
+```{r}
+sleep_results <- list()
+
+for (s in names(samples)) {
+  fit <- readRDS(sleep_fit_paths[[s]])
+
+  stopifnot(
+    "Saved sleep fit is not Model 1b" =
+      deparse1(fit$formula$formula) == "sleep_next_night_minutes ~ 1 + weekend + (1 | q | id)" &&
+      deparse1(fit$formula$pforms$sigma) == "sigma ~ 1 + (1 | q | id)" &&
+      family(fit)$family == "gaussian",
+    "Saved sleep fit uses different rows than this sample" =
+      nobs(fit) == sum(!is.na(analysis_data[[s]]$sleep_next_night_minutes))
+  )
+
+  sleep_results[[s]] <- summarise_fit(fit)
+  rm(fit)
+  gc()
+}
+```
+
+# TV: location-scale models
+
+Same specification as sleep Model 1b, with daily TV minutes as the
+outcome. Every diary day with a TV report is used, including days with
+zero TV.
+
+```{r}
+tv_results <- list()
+
+for (s in names(samples)) {
+  fit <- brm(
+    bf(
+      tv_duration_minutes ~ 1 + weekend + (1 | q | id),
+      sigma ~ 1 + (1 | q | id)
+    ),
+    data = analysis_data[[s]],
+    family = gaussian(),
+    chains = 4,
+    cores = n_cores,
+    iter = tv_iter[[s]],
+    warmup = tv_warmup[[s]],
+    seed = 2026,
+    control = list(adapt_delta = tv_adapt_delta[[s]]),
+    file = file.path(model_output_dir, paste0(s, "_reliability_tv_mels")),
+    file_refit = "on_change"
+  )
+
+  # brms does not refit when only sampler settings change, so check that
+  # a saved fit used the settings above (rstan records adapt_delta per chain)
+  used_adapt_delta <- attr(fit$fit@sim$samples[[1]], "args")$control$adapt_delta
+  stopifnot(
+    "Saved TV fit used different iterations; delete it to refit" =
+      fit$fit@sim$iter == tv_iter[[s]] && fit$fit@sim$warmup == tv_warmup[[s]],
+    "Saved TV fit used a different adapt_delta; delete it to refit" =
+      isTRUE(all.equal(used_adapt_delta, tv_adapt_delta[[s]])),
+    "TV fit uses different rows than this sample" =
+      nobs(fit) == sum(!is.na(analysis_data[[s]]$tv_duration_minutes))
+  )
+
+  tv_results[[s]] <- summarise_fit(fit)
+  rm(fit)
+  gc()
+}
+```
+
+# Convergence
+
+Every row should show `meets_criteria = TRUE`.
+
+```{r}
+results <- list(`Sleep duration` = sleep_results, `TV viewing` = tv_results)
+
+convergence <- bind_rows(lapply(names(results), function(o) {
+  bind_rows(lapply(names(samples), function(s) {
+    mutate(results[[o]][[s]]$convergence, Outcome = o, Sample = samples[[s]], .before = 1)
+  }))
+}))
+
+knitr::kable(convergence, digits = 3)
+stopifnot("A model does not meet the convergence criteria" = all(convergence$meets_criteria))
+```
+
+# Results
+
+Posterior means with 90% credible intervals.
+
+```{r}
+format_ci <- function(x) {
+  q <- quantile(x, c(0.05, 0.95))
+  sprintf("%.3f [%.3f, %.3f]", mean(x), q[[1]], q[[2]])
+}
+
+reliability_table <- bind_rows(lapply(names(results), function(o) {
+  bind_rows(lapply(names(samples), function(s) {
+    r <- results[[o]][[s]]
+    tibble(
+      Outcome = o,
+      Sample = samples[[s]],
+      Participants = r$participants,
+      `Diary days` = r$diary_days,
+      ICC = format_ci(r$draws$icc),
+      Reliability = format_ci(r$draws$reliability)
+    )
+  }))
+}))
+
+knitr::kable(reliability_table)
+```
+
+The ICC is the share of weekend-adjusted variance that lies between
+participants. Reliability describes how well participants' means across
+the diary week rank participants. It does not describe the reliability
+of single daily reports or of day-to-day change.
+
+# Session info
+
+```{r}
+sessionInfo()
+```

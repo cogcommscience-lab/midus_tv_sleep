@@ -52,6 +52,9 @@ In `cross_wave/`:
   eligible at either wave (supplement).
 - `Model4_cross_cohort`: cross-cohort comparisons of the TV–sleep
   association (preregistered; RQ4).
+- `Reliability_sleep_tv`: ICCs and the reliability of each participant's
+  mean sleep duration and mean TV viewing across the diary week, in each
+  sample (not preregistered). Uses the saved sleep Model 1b fits.
 
 The figure script is a plain R script (`paper_figures.R`); its outputs
 (PDF and PNG figures) are in `paper_figures/figures/`.
