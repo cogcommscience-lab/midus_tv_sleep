@@ -17,7 +17,7 @@ scripts/
 ├── midus_3/              MIDUS 3
 ├── midus_refresher/      MIDUS Refresher 1
 ├── cross_wave/           analyses that combine waves
-├── paper_tables/         values reported in the manuscript's tables
+├── descriptives/         descriptive statistics for the analytic samples
 └── paper_figures/        manuscript figures (script and figures/)
 ```
 
@@ -69,6 +69,31 @@ In `cross_wave/`:
 The figure script is a plain R script (`paper_figures.R`); its outputs
 (PDF and PNG figures) are in `paper_figures/figures/`.
 
+## Where each result comes from
+
+Every reported value is printed in one of these scripts' knitted HTML.
+`*` stands for the wave prefix (`M2`, `MR`, or `M3`).
+
+| Result | Script |
+|---|---|
+| Descriptive statistics for the analytic samples and the longitudinal panel sample | `descriptives/descriptives` |
+| Sampling settings (iterations, warmup, adapt_delta) for each model | The modeling script that fits it |
+| Models 1a and 1b: estimates, ICCs, and LOO and 10-fold comparisons (RQ1) | `*_modeling_fulltime_standard` |
+| Models 2a and 2b: estimates and LOO and 10-fold comparisons (RQ2) | `*_modeling_fulltime_standard` |
+| Model 2b with log-transformed TV | `*_modeling_fulltime_standard` |
+| Model 2b with missing TV imputed within the model | `*_modeling_fulltime_standard` |
+| First-diary-day indicator | `*_modeling_fulltime_standard_firstday` |
+| Excluding participants with health conditions | `*_modeling_no_health_conditions` |
+| Excluding siblings and twins | `*_modeling_no_sibtwin` |
+| One participant per family | `*_modeling_one_per_family` |
+| Restricting to days with TV viewing | `*_modeling_tv_watchers` |
+| Models 3a and 3b: cross-wave stability, participants eligible at both waves (RQ3) | `cross_wave/Model3_stability_m2_m3` |
+| Model 3b with everyone eligible at either wave | `cross_wave/Model3_stability_m2_m3_all_available` |
+| Model 3c: MIDUS 2 vs. MIDUS Refresher 1 cohort comparison (RQ3) | `cross_wave/Model3_cohort_m2_mr` |
+| Models 4a and 4b: cross-wave and cross-cohort TV–sleep comparisons (RQ4) | `cross_wave/Model4_cross_cohort` |
+| Reliability of person-mean sleep and TV viewing | `cross_wave/Reliability_sleep_tv` |
+| Figures 1–5 | `paper_figures/paper_figures.R` |
+
 ## Data
 
 MIDUS data are distributed by ICPSR and can't be redistributed, so this
@@ -102,7 +127,7 @@ script's folder, so nothing needs editing.
    scripts. Knit `Model3_stability_m2_m3.Rmd` before
    `Model3_stability_m2_m3_all_available.Rmd`, which compares its estimates
    with the panel-only fits when they exist.
-3. Knit `paper_tables/paper_tables.Rmd` (needs only step 1).
+3. Knit `descriptives/descriptives.Rmd` (needs only step 1).
 4. Run `paper_figures/paper_figures.R` from its folder
    (`Rscript paper_figures.R`). It reads the fitted models from step 2.
 
