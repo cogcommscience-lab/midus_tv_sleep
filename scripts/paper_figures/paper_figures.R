@@ -6,6 +6,7 @@
 #   Figure 2: participant-specific residual sleep SDs (Model 1b)
 #   Figure 3: within- and between-person TV coefficients (Model 2b)
 #   Figure 4: cross-wave stability correlations (Model 3b)
+#   Figure 5: MIDUS 2 and Refresher 1 sleep parameters (Model 3c)
 #
 # Before running:
 #   1. Knit the three *_data_structuring.Rmd scripts (analysis datasets).
@@ -13,6 +14,8 @@
 #      and 2b fits in model_fits_m2/, model_fits_mr/, model_fits_m3/).
 #   3. Knit cross_wave/Model3_stability_m2_m3.Rmd (Model 3b fit in
 #      cross_wave/model_fits_cross_wave/).
+#   4. Knit cross_wave/Model3_cohort_m2_mr.Rmd (Model 3c fit in the same
+#      folder).
 #
 # How to run (paths are relative to this folder):
 #   Terminal:  cd scripts/paper_figures && Rscript paper_figures.R
@@ -49,7 +52,7 @@ suppressPackageStartupMessages({
 # ---- Settings ---------------------------------------------------------
 
 # Figures to build (numbers given on the command line override this)
-figures_to_make <- 1:4
+figures_to_make <- 1:5
 cli_figures <- suppressWarnings(as.integer(commandArgs(trailingOnly = TRUE)))
 if (length(cli_figures) > 0 && !anyNA(cli_figures)) {
   figures_to_make <- cli_figures
@@ -83,6 +86,10 @@ model_2b_paths <- c(
 
 # Model 3b: joint MIDUS 2 / MIDUS 3 model with correlated random scales
 model_3b_path <- "../cross_wave/model_fits_cross_wave/model_3b_stability_m2_m3.rds"
+
+# Model 3c: joint MIDUS 2 / Refresher 1 model with cohort-specific
+# between-person variances
+model_3c_path <- "../cross_wave/model_fits_cross_wave/model_3c_free_m2_mr.rds"
 
 out_dir <- "figures"
 cache_dir <- file.path(out_dir, "cache")
@@ -123,6 +130,19 @@ expected_3b <- tibble(
 expected_3b_obs <- 2283
 expected_3b_participants <- 169
 
+# Model 3c (cohort-specific variances): parameter names for each cohort,
+# and the posterior means printed in the knitted HTML, for validation only
+cohort_levels <- c(m2 = "MIDUS2", mr = "MIDUSRefresher1")
+expected_3c <- tibble(
+  key = c("weekday", "intercept_sd", "sigma", "scale_sd", "cor"),
+  prefix = c("b_cohort", "sd_id__Intercept:cohort", "b_sigma_cohort",
+             "sd_id__sigma_Intercept:cohort", "cor_id__Intercept:cohort"),
+  html_m2 = c(422.51, 40.97, 3.96, 0.49, -0.33),
+  html_mr = c(424.90, 42.24, 3.98, 0.50, -0.18)
+)
+expected_3c_obs <- 6515
+expected_3c_participants <- 976
+
 # Figure 4 outcome colors (ColorBrewer PuOr; outcomes, not samples)
 outcome_fill <- c(
   "Average sleep duration" = "#fdb863",
@@ -143,7 +163,8 @@ fig_sizes <- list(
   figure1 = c(width = 7, height = 7.5),
   figure2 = c(width = 7, height = 8),
   figure3 = c(width = 7, height = 3.2),
-  figure4 = c(width = 7, height = 3.4)
+  figure4 = c(width = 7, height = 3.4),
+  figure5 = c(width = 7, height = 4.6)
 )
 png_dpi <- 300
 base_font_size <- 10
@@ -814,6 +835,155 @@ make_figure4 <- function() {
   list(plot = plot, summaries = summaries)
 }
 
+# ---- Figure 5: cohort comparison (Model 3c) ---------------------------
+
+# The draws column for one parameter and cohort, e.g. "b_cohortMIDUS2" or
+# "cor_id__Intercept:cohortMIDUS2__sigma_Intercept:cohortMIDUS2"
+cohort_parameter <- function(variables, prefix, cohort) {
+  column <- variables[startsWith(variables, paste0(prefix, cohort)) &
+                        (variables == paste0(prefix, cohort) |
+                           startsWith(variables, paste0(prefix, cohort, "_")))]
+  if (length(column) != 1) {
+    stop("Model 3c: expected one parameter for ", prefix, cohort,
+         "; found ", length(column), call. = FALSE)
+  }
+  column
+}
+
+check_model_3c <- function(fit) {
+  if (!inherits(fit, "brmsfit")) {
+    stop(model_3c_path, " is not a brmsfit.", call. = FALSE)
+  }
+  formula_text <- fit_formula_text(fit)
+  wanted <- c(
+    "sleep_next_night_minutes ~ 0 + cohort + weekend + (1 | q | gr(id, by = cohort))",
+    "sigma ~ 0 + cohort + (1 | q | gr(id, by = cohort))"
+  )
+  if (!all(sapply(wanted, grepl, x = formula_text, fixed = TRUE))) {
+    stop(model_3c_path, " is not the Model 3c fit with cohort-specific ",
+         "variances. Formula: ", formula_text, call. = FALSE)
+  }
+  variables <- posterior::variables(fit)
+  for (prefix in expected_3c$prefix) {
+    for (cohort in cohort_levels) cohort_parameter(variables, prefix, cohort)
+  }
+  ok <- c(
+    check_equal(nobs(fit), expected_3c_obs, "Model 3c observations"),
+    check_equal(length(unique(fit$data$id)), expected_3c_participants,
+                "Model 3c participants")
+  )
+  if (!all(ok)) {
+    stop("The Model 3c fit does not match the current samples.", call. = FALSE)
+  }
+}
+
+make_figure5 <- function() {
+  draws <- cached_from_fit(
+    model_3c_path,
+    cache_name = "fig5_model_3c",
+    label = "Model 3c",
+    check = check_model_3c,
+    compute = function(fit) {
+      variables <- posterior::variables(fit)
+      d <- posterior::as_draws_df(fit)
+      bind_rows(lapply(names(cohort_levels), function(k) {
+        values <- lapply(expected_3c$prefix, function(prefix) {
+          d[[cohort_parameter(variables, prefix, cohort_levels[[k]])]]
+        })
+        names(values) <- expected_3c$key
+        mutate(as_tibble(values), sample = sample_labels[[k]])
+      }))
+    }
+  )
+
+  # Validation against the knitted HTML (posterior means, model scale)
+  means <- draws %>%
+    group_by(sample) %>%
+    summarise(across(all_of(expected_3c$key), mean)) %>%
+    slice(match(sample_labels[names(cohort_levels)], sample))
+  for (i in seq_len(nrow(expected_3c))) {
+    key <- expected_3c$key[i]
+    html <- c(expected_3c$html_m2[i], expected_3c$html_mr[i])
+    if (any(abs(means[[key]] - html) > 0.0051)) {
+      warning("Model 3c ", key, " means differ from the knitted HTML", call. = FALSE)
+    }
+  }
+
+  # The typical person's night-to-night residual SD in minutes, exp(tau_0)
+  draws <- mutate(draws, sigma_minutes = exp(sigma))
+
+  panels <- tibble(
+    key = c("weekday", "intercept_sd", "sigma_minutes", "scale_sd", "cor"),
+    title = c(
+      "A  Average weekday sleep",
+      "B  Between-person differences\n     in average sleep",
+      "C  Typical night-to-night\n     variability",
+      "D  Between-person differences\n     in night-to-night variability",
+      "E  Average sleep and\n     night-to-night variability"
+    ),
+    x_label = c(
+      "Minutes",
+      "SD of sleep intercepts (minutes)",
+      "Residual SD (minutes)",
+      "SD of log residual SDs",
+      "Correlation"
+    )
+  )
+
+  summaries <- draws %>%
+    pivot_longer(all_of(panels$key), names_to = "key", values_to = "value") %>%
+    group_by(sample, key) %>%
+    summarise(
+      draws = n(),
+      mean = mean(value),
+      lower = quantile(value, 0.05),
+      upper = quantile(value, 0.95),
+      .groups = "drop"
+    ) %>%
+    mutate(sample = factor(sample, levels = rev(sample_labels[names(cohort_levels)])))
+
+  plots <- lapply(seq_len(nrow(panels)), function(i) {
+    key <- panels$key[i]
+    p <- ggplot(filter(summaries, key == !!key),
+                aes(x = mean, y = sample, color = sample))
+    if (key == "cor") {
+      p <- p + geom_vline(xintercept = 0, linetype = "dashed",
+                          color = "grey45", linewidth = 0.4)
+    }
+    p <- p +
+      geom_linerange(aes(xmin = lower, xmax = upper), linewidth = 0.9) +
+      geom_point(size = 2.4) +
+      scale_color_manual(values = sample_colors) +
+      scale_x_continuous(
+        breaks = scales::breaks_pretty(n = 4),
+        labels = if (key == "cor") function(x) ifelse(x == 0, "0", fmt_r(x)) else waiver(),
+        expand = expansion(mult = 0.15)
+      ) +
+      scale_y_discrete(expand = expansion(add = 0.7)) +
+      labs(title = panels$title[i], x = panels$x_label[i], y = NULL,
+           color = NULL) +
+      theme_manuscript() +
+      theme(
+        plot.title = element_text(face = "bold", size = base_font_size - 0.5,
+                                  lineheight = 1),
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank()
+      )
+    p
+  })
+
+  # The sample legend fills the empty sixth slot
+  plot <- wrap_plots(c(plots, list(guide_area())), ncol = 3, byrow = TRUE) +
+    plot_layout(guides = "collect") &
+    theme(
+      legend.position = "right",
+      legend.text = element_text(size = base_font_size),
+      legend.key.width = unit(1.4, "lines")
+    ) &
+    guides(color = guide_legend(reverse = TRUE))
+  list(plot = plot, summaries = summaries)
+}
+
 # ---- Run --------------------------------------------------------------
 
 message("Building figures: ", paste(figures_to_make, collapse = ", "))
@@ -854,6 +1024,13 @@ if (4 %in% figures_to_make) {
   save_figure(fig4$plot, "figure4_cross_wave_stability", fig_sizes$figure4)
   message("\nFigure 4 Model 3b correlations:")
   print(as.data.frame(fig4$summaries[, c("outcome", "n_draws", "mean", "lower", "upper")]))
+}
+
+if (5 %in% figures_to_make) {
+  fig5 <- make_figure5()
+  save_figure(fig5$plot, "figure5_cohort_comparison", fig_sizes$figure5)
+  message("\nFigure 5 Model 3c cohort parameters:")
+  print(as.data.frame(arrange(fig5$summaries, key, desc(sample))))
 }
 
 writeLines(capture.output(sessionInfo()), file.path(out_dir, "session_info.txt"))
