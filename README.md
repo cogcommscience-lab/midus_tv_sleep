@@ -50,6 +50,10 @@ In `cross_wave/`:
   MIDUS 2 and MIDUS 3 (preregistered; RQ3).
 - `Model3_stability_m2_m3_all_available`: the same models using everyone
   eligible at either wave (supplement).
+- `Model3_cohort_m2_mr`: cohort comparison of MIDUS 2 and MIDUS Refresher 1,
+  comparing average sleep and between-person variances in average sleep and
+  day-to-day sleep variability, shared vs. cohort-specific (preregistered;
+  RQ3).
 - `Model4_cross_cohort`: cross-cohort comparisons of the TV–sleep
   association (preregistered; RQ4).
 - `Reliability_sleep_tv`: ICCs and the reliability of each participant's

@@ -1,0 +1,362 @@
+---
+title: "Model 3: Cross-Cohort Comparison of Sleep Duration (MIDUS 2 and MIDUS Refresher 1)"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About this script
+
+**Preregistered analysis (main text; RQ3, cohort comparison).** The
+preregistration's Model 3 includes a cohort comparison of MIDUS 2 and
+MIDUS Refresher 1 alongside the MIDUS 2 / MIDUS 3 stability models
+(`Model3_stability_m2_m3.Rmd`), but does not write out its model. This
+script specifies it. The two samples are independent cohorts, so there are
+no cross-sample correlations; the comparison is of sleep means and
+variances.
+
+Both models are joint Model 1b's (weekend control, random intercept, and
+random scale, as carried forward from RQ1), with a cohort-specific mean
+sleep duration and a cohort-specific mean log residual SD:
+
+- `model_3c_equal`: one random-intercept SD, one random-scale SD, and one
+  intercept-scale correlation shared by both cohorts.
+- `model_3c_free`: each cohort has its own random-intercept SD,
+  random-scale SD, and intercept-scale correlation (`gr(id, by = cohort)`).
+
+Comparing the two (LOO, plus 10-fold CV because Model 1b leaves many
+observations with Pareto k > 0.7) tests whether between-person
+heterogeneity differs between cohorts. Cohort differences in each
+parameter are reported from `model_3c_free` with 90% credible intervals.
+
+Both models start at 4000 iterations (2000 warmup), because Model 1b
+needed doubled iterations in MIDUS Refresher 1. Run the MIDUS 2 and
+MIDUS Refresher 1 structuring scripts first.
+
+# Packages, data, and helper functions
+
+```{r}
+library(dplyr)
+library(brms)
+
+M2_sample <- readRDS("../midus_2/M2_analysis_data_fulltime_standard.rds")
+MR_sample <- readRDS("../midus_refresher/MR_analysis_data_fulltime_standard.rds")
+
+model_output_dir <- "model_fits_cross_wave"
+dir.create(model_output_dir, showWarnings = FALSE, recursive = TRUE)
+
+# Computes LOO once and caches it to disk
+get_loo <- function(model, path) {
+  if (file.exists(path)) {
+    readRDS(path)
+  } else {
+    loo_result <- loo(model, moment_match = TRUE)
+    saveRDS(loo_result, path)
+    loo_result
+  }
+}
+
+# kfold() runs refits through the future package, which by default
+# refuses to pass objects over 500 MB (the fitted models are larger).
+# Folds run one at a time in this session, so nothing is copied.
+options(future.globals.maxSize = Inf)
+
+# Computes 10-fold CV once and caches it to disk (refits are not saved,
+# to keep disk use low)
+get_kfold <- function(model, folds, path) {
+  if (file.exists(path)) {
+    readRDS(path)
+  } else {
+    kfold_result <- kfold(model, folds = folds, seed = 2026)
+    saveRDS(kfold_result, path)
+    kfold_result
+  }
+}
+
+# Assigns K folds stratified by participant: each person's rows are
+# shuffled and dealt across folds in turn, so their days land in different
+# folds. Same algorithm as loo::kfold_split_stratified() in loo >= 2.9.0.
+# Written out because loo 2.8.0 mishandles participants with a single row
+# (sample(n) draws from 1:n), which silently un-stratifies the folds.
+split_folds_by_id <- function(id, K = 10) {
+  id <- as.integer(factor(id))
+  row_order <- integer()
+  for (person in seq_len(max(id))) {
+    rows <- which(id == person)
+    if (length(rows) > 1) rows <- sample(rows)
+    row_order <- c(row_order, rows)
+  }
+  folds <- rep(NA_integer_, length(id))
+  folds[row_order] <- rep(1:K, ceiling(length(id) / K))[seq_along(id)]
+  folds
+}
+
+# Prereg convergence criteria: R-hat < 1.01, bulk and tail ESS > 1000,
+# and 0 divergent transitions (population-level, SD, and correlation
+# parameters; b_ includes the sigma_ intercepts)
+check_convergence <- function(fit) {
+  draws_summary <- posterior::summarise_draws(
+    as_draws_df(fit, variable = "^(b_|sd_|cor_)", regex = TRUE),
+    "rhat", "ess_bulk", "ess_tail"
+  )
+
+  tibble(
+    max_rhat = max(draws_summary$rhat, na.rm = TRUE),
+    min_bulk_ess = min(draws_summary$ess_bulk, na.rm = TRUE),
+    min_tail_ess = min(draws_summary$ess_tail, na.rm = TRUE),
+    divergent = sum(nuts_params(fit, pars = "divergent__")$Value)
+  ) %>%
+    mutate(
+      meets_prereg = max_rhat < 1.01 & min_bulk_ess > 1000 &
+        min_tail_ess > 1000 & divergent == 0
+    )
+}
+
+# Prereg assumption check: Q-Q plot of level-1 residuals
+check_residual_normality <- function(fit, label) {
+  resid_est <- residuals(
+    fit,
+    method = "posterior_predict"
+  )[, "Estimate"]
+
+  qqnorm(
+    resid_est,
+    main = paste0(label, ": Level-1 residual Q-Q plot")
+  )
+
+  qqline(resid_est)
+}
+
+# Both samples are already restricted to full-time, standard shift
+stopifnot(
+  all(M2_sample$is_fulltime == 1), all(M2_sample$is_standard_shift == 1),
+  all(MR_sample$is_fulltime == 1), all(MR_sample$is_standard_shift == 1)
+)
+```
+
+# Combining the two cohorts
+
+```{r}
+cohort_data <- bind_rows(
+  M2_sample %>% mutate(cohort = "MIDUS2"),
+  MR_sample %>% mutate(cohort = "MIDUSRefresher1")
+)
+
+cohort_data$cohort <- factor(
+  cohort_data$cohort,
+  levels = c("MIDUS2", "MIDUSRefresher1")
+)
+
+# QC: MIDUS 2 and Refresher IDs never overlap, so `id` identifies a
+# single person in the combined data, and weekend is never missing
+stopifnot(
+  length(intersect(M2_sample$id, MR_sample$id)) == 0,
+  !anyNA(cohort_data$weekend)
+)
+
+# Rows the models will use (brms drops rows with missing sleep). Expected:
+# 656 / 4,376 (MIDUS 2) and 320 / 2,139 (Refresher 1), as in Model 1b
+cohort_data %>%
+  filter(!is.na(sleep_next_night_minutes)) %>%
+  group_by(cohort) %>%
+  summarise(
+    participants = n_distinct(id),
+    diary_days = n()
+  )
+```
+
+# Model 3c (equal): shared between-person variances
+
+```{r}
+message("Fitting model_3c_equal")
+
+model_3c_equal <- brm(
+  bf(
+    sleep_next_night_minutes ~ 0 + cohort + weekend + (1 | q | id),
+    sigma ~ 0 + cohort + (1 | q | id)
+  ),
+  data = cohort_data,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled from the start, as Model 1b needed in Refresher 1
+  iter = 4000,
+  warmup = 2000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(model_output_dir, "model_3c_equal_m2_mr"),
+  file_refit = "never"
+)
+
+summary(model_3c_equal, prob = 0.9)
+```
+
+# Model 3c (free): cohort-specific between-person variances
+
+`gr(id, by = cohort)` gives each cohort its own random-intercept SD,
+random-scale SD, and intercept-scale correlation.
+
+```{r}
+message("Fitting model_3c_free")
+
+model_3c_free <- brm(
+  bf(
+    sleep_next_night_minutes ~
+      0 + cohort + weekend + (1 | q | gr(id, by = cohort)),
+    sigma ~ 0 + cohort + (1 | q | gr(id, by = cohort))
+  ),
+  data = cohort_data,
+  family = gaussian(),
+  chains = 4,
+  # Iterations doubled from the start, as Model 1b needed in Refresher 1
+  iter = 4000,
+  warmup = 2000,
+  seed = 2026,
+  save_pars = save_pars(all = TRUE),
+  file = file.path(model_output_dir, "model_3c_free_m2_mr"),
+  file_refit = "never"
+)
+
+summary(model_3c_free, prob = 0.9)
+```
+
+# Convergence
+
+Every row should show `meets_prereg = TRUE`. If not, the script stops
+here, before the slower cross-validation: double `iter` and `warmup` for
+low ESS or R-hat, or set `control = list(adapt_delta = 0.99)` for
+divergent transitions, then delete that model's saved fit and re-knit.
+
+```{r}
+models <- list(
+  model_3c_equal = model_3c_equal,
+  model_3c_free = model_3c_free
+)
+
+sapply(models, nobs)
+
+convergence <- bind_rows(lapply(models, check_convergence), .id = "model")
+convergence
+
+stopifnot(all(convergence$meets_prereg))
+
+for (model_name in names(models)) {
+  check_residual_normality(models[[model_name]], model_name)
+}
+```
+
+# Cohort differences
+
+From `model_3c_free`. Each row is a cohort-specific parameter for MIDUS 2
+and Refresher 1, and the Refresher 1 minus MIDUS 2 difference, computed
+at each posterior draw (posterior mean and 90% credible interval). Sleep
+means are weekday sleep in minutes; the log residual SD is on the scale
+of `sigma` (log minutes).
+
+```{r}
+draws_free <- as_draws_df(model_3c_free)
+
+# Model-level parameter names, for reference
+grep("^(b_|sd_|cor_)", names(draws_free), value = TRUE)
+
+# Finds the single draws column for a parameter and cohort: the name starts
+# with the parameter prefix and contains the cohort level (e.g.,
+# "cohortMIDUS2", which is not part of "cohortMIDUSRefresher1")
+cohort_column <- function(pattern, cohort) {
+  candidates <- grep(pattern, names(draws_free), value = TRUE)
+  column <- candidates[grepl(paste0("cohort", cohort), candidates, fixed = TRUE)]
+  if (length(column) != 1) {
+    print(candidates)
+    stop("Expected one column for ", pattern, " and ", cohort,
+         "; found ", length(column))
+  }
+  column
+}
+
+parameters <- tibble::tribble(
+  ~parameter,                                 ~pattern,
+  "Weekday sleep (min)",                      "^b_cohort",
+  "Log residual SD",                          "^b_sigma_cohort",
+  "Between-person SD of sleep intercepts",    "^sd_id__Intercept:",
+  "Between-person SD of log residual SDs",    "^sd_id__sigma_Intercept:",
+  "Intercept-scale correlation",              "^cor_id__Intercept"
+)
+
+summarise_draw <- function(x) {
+  sprintf(
+    "%.2f [%.2f, %.2f]",
+    mean(x), quantile(x, 0.05), quantile(x, 0.95)
+  )
+}
+
+cohort_differences <- bind_rows(lapply(seq_len(nrow(parameters)), function(row) {
+  m2 <- draws_free[[cohort_column(parameters$pattern[row], "MIDUS2")]]
+  mr <- draws_free[[cohort_column(parameters$pattern[row], "MIDUSRefresher1")]]
+
+  tibble(
+    parameter = parameters$parameter[row],
+    midus_2 = summarise_draw(m2),
+    refresher_1 = summarise_draw(mr),
+    difference_r1_minus_m2 = summarise_draw(mr - m2)
+  )
+}))
+
+knitr::kable(cohort_differences)
+```
+
+# Comparing equal and cohort-specific variances
+
+A better-predicting `model_3c_free` would indicate that between-person
+heterogeneity in average sleep or in day-to-day variability differs
+between cohorts.
+
+```{r}
+loo_3c_equal <- get_loo(model_3c_equal, file.path(model_output_dir, "loo_3c_equal_m2_mr.rds"))
+loo_3c_free <- get_loo(model_3c_free, file.path(model_output_dir, "loo_3c_free_m2_mr.rds"))
+
+# Pareto k diagnostics (after moment matching)
+loo_list <- list(model_3c_equal = loo_3c_equal, model_3c_free = loo_3c_free)
+
+bind_rows(lapply(loo_list, function(loo_result) {
+  k <- loo::pareto_k_values(loo_result)
+  tibble(
+    n = length(k),
+    n_k_above_0.7 = sum(k > 0.7),
+    percent_k_above_0.7 = mean(k > 0.7) * 100,
+    max_k = max(k)
+  )
+}), .id = "model") %>%
+  as.data.frame()
+
+loo_compare(loo_list)
+```
+
+10-fold CV, stratified by participant, as for Model 1b in the primary
+analyses. Both models share one set of folds.
+
+```{r}
+set.seed(2026)
+folds_cohort <- split_folds_by_id(model_3c_equal$data$id, K = 10)
+
+# QC: both models use the same rows, every row has a fold, and each
+# participant's days are spread across folds
+stopifnot(
+  identical(model_3c_equal$data$id, model_3c_free$data$id),
+  !anyNA(folds_cohort),
+  !anyDuplicated(data.frame(model_3c_equal$data$id, folds_cohort))
+)
+
+table(folds_cohort)
+
+kfold_3c_equal <- get_kfold(model_3c_equal, folds_cohort, file.path(model_output_dir, "kfold_3c_equal_m2_mr.rds"))
+kfold_3c_free <- get_kfold(model_3c_free, folds_cohort, file.path(model_output_dir, "kfold_3c_free_m2_mr.rds"))
+
+loo_compare(list(model_3c_equal = kfold_3c_equal, model_3c_free = kfold_3c_free))
+```
+
+# Session info
+
+```{r}
+sessionInfo()
+```
