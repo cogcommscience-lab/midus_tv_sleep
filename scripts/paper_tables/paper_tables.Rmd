@@ -38,7 +38,7 @@ n_pct <- function(n, pct) {
 m_sd <- function(m, s) paste0(f2(m), " (", f2(s), ")")
 ```
 
-# Table X: Descriptive statistics for the analytic samples
+# Descriptive statistics for the analytic samples
 
 Full-time, standard-shift samples. Percentages of no-TV days use days
 with a TV report; percentages of weekend days use all diary days.
@@ -91,8 +91,8 @@ describe_sample <- function(data) {
     participants = nrow(person),
     age_mean = mean(person$age),
     age_sd = sd(person$age),
-    n_women = sum(person$sex == 1), # sex: 0 = male, 1 = female
-    pct_women = mean(person$sex == 1) * 100,
+    n_females = sum(person$sex == 1), # sex: 0 = male, 1 = female
+    pct_females = mean(person$sex == 1) * 100,
     days_worked_mean = mean(person$days_worked),
     days_worked_sd = sd(person$days_worked),
     work_hours_mean = mean(person$total_work_hours),
@@ -101,6 +101,7 @@ describe_sample <- function(data) {
     pct_any_tv = mean(person$any_tv) * 100,
     sleep_mean = sleep$mean,
     sleep_sd = sleep$sd,
+    sleep_median = sleep$median,
     sleep_between_sd = sleep$between_sd,
     sleep_within_sd = sleep$within_sd,
     tv_mean = tv$mean,
@@ -124,10 +125,10 @@ describe_sample <- function(data) {
   )
 }
 
-table_x_values <- bind_rows(lapply(samples, describe_sample), .id = "sample")
+descriptives_values <- bind_rows(lapply(samples, describe_sample), .id = "sample")
 
 # Unrounded values
-table_x_values %>%
+descriptives_values %>%
   tidyr::pivot_longer(-sample) %>%
   tidyr::pivot_wider(names_from = sample) %>%
   as.data.frame()
@@ -135,15 +136,16 @@ table_x_values %>%
 
 ```{r}
 # As reported
-table_x <- with(table_x_values, tibble(
+descriptives <- with(descriptives_values, tibble(
   sample = sample,
   "Participants, N" = format(participants, big.mark = ","),
   "Age, M (SD)" = m_sd(age_mean, age_sd),
-  "Women, n (%)" = n_pct(n_women, pct_women),
+  "Females, n (%)" = n_pct(n_females, pct_females),
   "Days worked, M (SD)" = m_sd(days_worked_mean, days_worked_sd),
   "Hours worked, M (SD)" = m_sd(work_hours_mean, work_hours_sd),
   "Watched TV on >= 1 diary day, n (%)" = n_pct(n_any_tv, pct_any_tv),
   "Next-night sleep (min), M (SD)" = m_sd(sleep_mean, sleep_sd),
+  "Mdn (Next-night sleep)" = format(sleep_median),
   "Between-person SD / within-person SD (sleep)" =
     paste(f2(sleep_between_sd), "/", f2(sleep_within_sd)),
   "Daily TV (min), M (SD)" = m_sd(tv_mean, tv_sd),
@@ -161,7 +163,7 @@ table_x <- with(table_x_values, tibble(
     paste0(f2(pairs_per_person_mean), " (", pairs_per_person_median, ")")
 ))
 
-table_x %>%
+descriptives %>%
   tidyr::pivot_longer(-sample, names_to = "Statistic") %>%
   tidyr::pivot_wider(names_from = sample) %>%
   knitr::kable()
@@ -185,8 +187,8 @@ panel_values <- panel %>%
     participants = n_distinct(id),
     age_mean = mean(age[!duplicated(id)]),
     age_sd = sd(age[!duplicated(id)]),
-    n_women = sum(sex[!duplicated(id)] == 1),
-    pct_women = mean(sex[!duplicated(id)] == 1) * 100,
+    n_females = sum(sex[!duplicated(id)] == 1),
+    pct_females = mean(sex[!duplicated(id)] == 1) * 100,
     days_with_sleep = sum(!is.na(sleep_next_night_minutes))
   )
 

@@ -34,14 +34,20 @@ The supplementary analyses rerun the same models with one change each:
 
 | Script | Change | Samples |
 |---|---|---|
-| `*_modeling_no_health_conditions` | Excludes participants reporting a head injury, a neurological disorder, or a chronic sleep problem (preregistered secondary analysis 3) | all three |
+| `*_modeling_no_health_conditions` | Excludes participants reporting a head injury, a neurological disorder, or a chronic sleep problem (partly preregistered: secondary analysis 3 names brain injury) | all three |
 | `*_modeling_fulltime_standard_firstday` | Adds a first-diary-day indicator | all three |
 | `*_modeling_tv_watchers` | Keeps only diary days with TV viewing | all three |
 | `*_modeling_no_sibtwin` | Excludes the sibling and twin subsamples | MIDUS 2, MIDUS 3 |
 | `*_modeling_one_per_family` | Keeps one randomly selected participant per family | MIDUS 2, MIDUS 3 |
 
-Apart from preregistered secondary analysis 3, the supplementary analyses
-were not preregistered.
+Apart from the brain injury criterion (preregistered secondary analysis
+3), the supplementary analyses were not preregistered.
+
+Each `*_modeling_fulltime_standard` script also includes three analyses
+that were not preregistered: Model 2b refit with log-transformed TV
+(log1p), 10-fold cross-validation alongside LOO (because many
+observations had Pareto k > 0.7), and Model 2b refit with missing TV
+values imputed within the model (`mi()`).
 
 In `cross_wave/`:
 

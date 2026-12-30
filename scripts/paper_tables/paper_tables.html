@@ -390,8 +390,8 @@ n_pct &lt;- function(n, pct) {
 }
 m_sd &lt;- function(m, s) paste0(f2(m), &quot; (&quot;, f2(s), &quot;)&quot;)</code></pre>
 </div>
-<div id="table-x-descriptive-statistics-for-the-analytic-samples" class="section level1">
-<h1>Table X: Descriptive statistics for the analytic samples</h1>
+<div id="descriptive-statistics-for-the-analytic-samples" class="section level1">
+<h1>Descriptive statistics for the analytic samples</h1>
 <p>Full-time, standard-shift samples. Percentages of no-TV days use days
 with a TV report; percentages of weekend days use all diary days.
 Between-person SD is the SD of person means; within-person SD is the SD
@@ -441,8 +441,8 @@ describe_sample &lt;- function(data) {
     participants = nrow(person),
     age_mean = mean(person$age),
     age_sd = sd(person$age),
-    n_women = sum(person$sex == 1), # sex: 0 = male, 1 = female
-    pct_women = mean(person$sex == 1) * 100,
+    n_females = sum(person$sex == 1), # sex: 0 = male, 1 = female
+    pct_females = mean(person$sex == 1) * 100,
     days_worked_mean = mean(person$days_worked),
     days_worked_sd = sd(person$days_worked),
     work_hours_mean = mean(person$total_work_hours),
@@ -451,6 +451,7 @@ describe_sample &lt;- function(data) {
     pct_any_tv = mean(person$any_tv) * 100,
     sleep_mean = sleep$mean,
     sleep_sd = sleep$sd,
+    sleep_median = sleep$median,
     sleep_between_sd = sleep$between_sd,
     sleep_within_sd = sleep$within_sd,
     tv_mean = tv$mean,
@@ -474,10 +475,10 @@ describe_sample &lt;- function(data) {
   )
 }
 
-table_x_values &lt;- bind_rows(lapply(samples, describe_sample), .id = &quot;sample&quot;)
+descriptives_values &lt;- bind_rows(lapply(samples, describe_sample), .id = &quot;sample&quot;)
 
 # Unrounded values
-table_x_values %&gt;%
+descriptives_values %&gt;%
   tidyr::pivot_longer(-sample) %&gt;%
   tidyr::pivot_wider(names_from = sample) %&gt;%
   as.data.frame()</code></pre>
@@ -485,8 +486,8 @@ table_x_values %&gt;%
 ## 1             participants  656.000000        320.000000  279.000000
 ## 2                 age_mean   49.672256         43.703125   54.376344
 ## 3                   age_sd    8.220115         10.280516    6.904144
-## 4                  n_women  312.000000        141.000000  139.000000
-## 5                pct_women   47.560976         44.062500   49.820789
+## 4                n_females  312.000000        141.000000  139.000000
+## 5              pct_females   47.560976         44.062500   49.820789
 ## 6         days_worked_mean    6.126524          6.090625    6.275986
 ## 7           days_worked_sd    1.088804          1.056955    1.052146
 ## 8          work_hours_mean   51.215041         52.552240   52.298507
@@ -495,36 +496,38 @@ table_x_values %&gt;%
 ## 11              pct_any_tv   98.018293         96.562500   97.491039
 ## 12              sleep_mean  425.770795        428.220196  425.179622
 ## 13                sleep_sd   77.819814         78.187379   78.089970
-## 14        sleep_between_sd   49.809653         48.594780   51.340293
-## 15         sleep_within_sd   60.046867         61.527289   59.487297
-## 16                 tv_mean   90.599819         81.394860   95.520648
-## 17                   tv_sd   81.892479         78.363299   84.478227
-## 18               tv_median   60.000000         60.000000   60.000000
-## 19           tv_between_sd   57.158992         55.613878   60.068000
-## 20            tv_within_sd   58.611640         55.409894   59.541123
-## 21            n_no_tv_days  724.000000        425.000000  292.000000
-## 22          pct_no_tv_days   16.387506         19.859813   15.263983
-## 23               n_weekend 1309.000000        607.000000  559.000000
-## 24             pct_weekend   28.506098         27.998155   28.651973
-## 25              diary_days 4592.000000       2168.000000 1951.000000
-## 26         n_missing_sleep  216.000000         29.000000   47.000000
-## 27       pct_missing_sleep    4.703833          1.337638    2.409021
-## 28            n_missing_tv  174.000000         28.000000   38.000000
-## 29          pct_missing_tv    3.789199          1.291513    1.947719
-## 30             pairs_sleep 4376.000000       2139.000000 1904.000000
-## 31          pairs_sleep_tv 4229.000000       2113.000000 1869.000000
-## 32   pairs_per_person_mean    6.446646          6.603125    6.698925
-## 33 pairs_per_person_median    7.000000          7.000000    7.000000</code></pre>
+## 14            sleep_median  420.000000        420.000000  420.000000
+## 15        sleep_between_sd   49.809653         48.594780   51.340293
+## 16         sleep_within_sd   60.046867         61.527289   59.487297
+## 17                 tv_mean   90.599819         81.394860   95.520648
+## 18                   tv_sd   81.892479         78.363299   84.478227
+## 19               tv_median   60.000000         60.000000   60.000000
+## 20           tv_between_sd   57.158992         55.613878   60.068000
+## 21            tv_within_sd   58.611640         55.409894   59.541123
+## 22            n_no_tv_days  724.000000        425.000000  292.000000
+## 23          pct_no_tv_days   16.387506         19.859813   15.263983
+## 24               n_weekend 1309.000000        607.000000  559.000000
+## 25             pct_weekend   28.506098         27.998155   28.651973
+## 26              diary_days 4592.000000       2168.000000 1951.000000
+## 27         n_missing_sleep  216.000000         29.000000   47.000000
+## 28       pct_missing_sleep    4.703833          1.337638    2.409021
+## 29            n_missing_tv  174.000000         28.000000   38.000000
+## 30          pct_missing_tv    3.789199          1.291513    1.947719
+## 31             pairs_sleep 4376.000000       2139.000000 1904.000000
+## 32          pairs_sleep_tv 4229.000000       2113.000000 1869.000000
+## 33   pairs_per_person_mean    6.446646          6.603125    6.698925
+## 34 pairs_per_person_median    7.000000          7.000000    7.000000</code></pre>
 <pre class="r"><code># As reported
-table_x &lt;- with(table_x_values, tibble(
+descriptives &lt;- with(descriptives_values, tibble(
   sample = sample,
   &quot;Participants, N&quot; = format(participants, big.mark = &quot;,&quot;),
   &quot;Age, M (SD)&quot; = m_sd(age_mean, age_sd),
-  &quot;Women, n (%)&quot; = n_pct(n_women, pct_women),
+  &quot;Females, n (%)&quot; = n_pct(n_females, pct_females),
   &quot;Days worked, M (SD)&quot; = m_sd(days_worked_mean, days_worked_sd),
   &quot;Hours worked, M (SD)&quot; = m_sd(work_hours_mean, work_hours_sd),
   &quot;Watched TV on &gt;= 1 diary day, n (%)&quot; = n_pct(n_any_tv, pct_any_tv),
   &quot;Next-night sleep (min), M (SD)&quot; = m_sd(sleep_mean, sleep_sd),
+  &quot;Mdn (Next-night sleep)&quot; = format(sleep_median),
   &quot;Between-person SD / within-person SD (sleep)&quot; =
     paste(f2(sleep_between_sd), &quot;/&quot;, f2(sleep_within_sd)),
   &quot;Daily TV (min), M (SD)&quot; = m_sd(tv_mean, tv_sd),
@@ -542,7 +545,7 @@ table_x &lt;- with(table_x_values, tibble(
     paste0(f2(pairs_per_person_mean), &quot; (&quot;, pairs_per_person_median, &quot;)&quot;)
 ))
 
-table_x %&gt;%
+descriptives %&gt;%
   tidyr::pivot_longer(-sample, names_to = &quot;Statistic&quot;) %&gt;%
   tidyr::pivot_wider(names_from = sample) %&gt;%
   knitr::kable()</code></pre>
@@ -575,7 +578,7 @@ table_x %&gt;%
 <td align="left">54.38 (6.90)</td>
 </tr>
 <tr class="odd">
-<td align="left">Women, n (%)</td>
+<td align="left">Females, n (%)</td>
 <td align="left">312 (47.6)</td>
 <td align="left">141 (44.1)</td>
 <td align="left">139 (49.8)</td>
@@ -605,72 +608,78 @@ table_x %&gt;%
 <td align="left">425.18 (78.09)</td>
 </tr>
 <tr class="even">
+<td align="left">Mdn (Next-night sleep)</td>
+<td align="left">420</td>
+<td align="left">420</td>
+<td align="left">420</td>
+</tr>
+<tr class="odd">
 <td align="left">Between-person SD / within-person SD (sleep)</td>
 <td align="left">49.81 / 60.05</td>
 <td align="left">48.59 / 61.53</td>
 <td align="left">51.34 / 59.49</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Daily TV (min), M (SD)</td>
 <td align="left">90.60 (81.89)</td>
 <td align="left">81.39 (78.36)</td>
 <td align="left">95.52 (84.48)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Mdn (TV)</td>
 <td align="left">60</td>
 <td align="left">60</td>
 <td align="left">60</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Between-person SD / within-person SD (TV)</td>
 <td align="left">57.16 / 58.61</td>
 <td align="left">55.61 / 55.41</td>
 <td align="left">60.07 / 59.54</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Days with no TV, n (%)</td>
 <td align="left">724 (16.4)</td>
 <td align="left">425 (19.9)</td>
 <td align="left">292 (15.3)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Weekend days, n (%)</td>
 <td align="left">1,309 (28.5)</td>
 <td align="left">607 (28.0)</td>
 <td align="left">559 (28.7)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Diary days, N</td>
 <td align="left">4,592</td>
 <td align="left">2,168</td>
 <td align="left">1,951</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Days missing sleep, n (%)</td>
 <td align="left">216 (4.7)</td>
 <td align="left">29 (1.3)</td>
 <td align="left">47 (2.4)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Days missing TV, n (%)</td>
 <td align="left">174 (3.8)</td>
 <td align="left">28 (1.3)</td>
 <td align="left">38 (1.9)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Day-pairs with sleep (Models 1a-2a)</td>
 <td align="left">4,376</td>
 <td align="left">2,139</td>
 <td align="left">1,904</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td align="left">Day-pairs with sleep and TV (Model 2b)</td>
 <td align="left">4,229</td>
 <td align="left">2,113</td>
 <td align="left">1,869</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td align="left">Complete pairs per participant, M (Mdn)</td>
 <td align="left">6.45 (7)</td>
 <td align="left">6.60 (7)</td>
@@ -695,15 +704,15 @@ panel_values &lt;- panel %&gt;%
     participants = n_distinct(id),
     age_mean = mean(age[!duplicated(id)]),
     age_sd = sd(age[!duplicated(id)]),
-    n_women = sum(sex[!duplicated(id)] == 1),
-    pct_women = mean(sex[!duplicated(id)] == 1) * 100,
+    n_females = sum(sex[!duplicated(id)] == 1),
+    pct_females = mean(sex[!duplicated(id)] == 1) * 100,
     days_with_sleep = sum(!is.na(sleep_next_night_minutes))
   )
 
 as.data.frame(panel_values)</code></pre>
-<pre><code>##      wave participants age_mean   age_sd n_women pct_women days_with_sleep
-## 1 MIDUS 2          169 45.57396 6.600562      73  43.19527            1127
-## 2 MIDUS 3          169 54.63905 6.617519      73  43.19527            1156</code></pre>
+<pre><code>##      wave participants age_mean   age_sd n_females pct_females days_with_sleep
+## 1 MIDUS 2          169 45.57396 6.600562        73    43.19527            1127
+## 2 MIDUS 3          169 54.63905 6.617519        73    43.19527            1156</code></pre>
 <pre class="r"><code># Total days used by Models 3a and 3b
 sum(panel_values$days_with_sleep)</code></pre>
 <pre><code>## [1] 2283</code></pre>
