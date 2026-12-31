@@ -1,38 +1,48 @@
-# Manuscript figures
-#
-# Builds the figures for the manuscript from the saved analysis datasets
-# and fitted models. Nothing is refit, and no analysis script is changed.
-#   Figure 1: distributions of next-night sleep and daily TV, by sample
-#   Figure 2: participant-specific residual sleep SDs (Model 1b)
-#   Figure 3: within- and between-person TV coefficients (Model 2b)
-#   Figure 4: cross-wave stability correlations (Model 3b)
-#   Figure 5: MIDUS 2 and Refresher 1 sleep parameters (Model 3c)
-#
-# Before running:
-#   1. Knit the three *_data_structuring.Rmd scripts (analysis datasets).
-#   2. Knit the three *_modeling_fulltime_standard.Rmd scripts (Model 1b
-#      and 2b fits in model_fits_m2/, model_fits_mr/, model_fits_m3/).
-#   3. Knit cross_wave/Model3_stability_m2_m3.Rmd (Model 3b fit in
-#      cross_wave/model_fits_cross_wave/).
-#   4. Knit cross_wave/Model3_cohort_m2_mr.Rmd (Model 3c fit in the same
-#      folder).
-#
-# How to run (paths are relative to this folder):
-#   Terminal:  cd scripts/paper_figures && Rscript paper_figures.R
-#              Only some figures: Rscript paper_figures.R 3 4
-#   RStudio:   Session > Set Working Directory > To Source File Location,
-#              set figures_to_make in Settings, then Source.
-#
-# Output goes to figures/: a PDF and a 300-dpi PNG per figure, package
-# versions (session_info.txt), values flagged for review
-# (figure1_flagged_values.csv; contains participant IDs, so it is not
-# shared), and cached posterior summaries (cache/). Figures not selected
-# are left untouched.
-#
-# To add a figure: write a make_figureN() function below the existing
-# ones, add a fig_sizes entry, then call it and save_figure() in the
-# "Run" section.
+---
+title: "Manuscript Figures"
+output: html_document
+---
 
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About this script
+
+Builds the manuscript figures from the saved analysis datasets and fitted
+models. Nothing is refit.
+
+- Figure 1: distributions of next-night sleep and daily TV, by sample
+- Figure 2: participant-specific residual sleep SDs (Model 1b)
+- Figure 3: within- and between-person TV coefficients (Model 2b)
+- Figure 4: cross-wave stability correlations (Model 3b)
+- Figure 5: MIDUS 2 and Refresher 1 sleep parameters (Model 3c)
+
+Before knitting:
+
+1. Knit the three `*_data_structuring.Rmd` scripts (analysis datasets).
+2. Knit the three `*_modeling_fulltime_standard.Rmd` scripts (Model 1b and
+   2b fits in `model_fits_m2/`, `model_fits_mr/`, `model_fits_m3/`).
+3. Knit `cross_wave/Model3_stability_m2_m3.Rmd` (Model 3b fit in
+   `cross_wave/model_fits_cross_wave/`).
+4. Knit `cross_wave/Model3_cohort_m2_mr.Rmd` (Model 3c fit in the same
+   folder).
+
+Paths are relative to this folder. To build only some figures, set
+`figures_to_make` in Settings; the other figures' sections are skipped
+and their files are left untouched.
+
+Output goes to `figures/`: a PDF and a 300-dpi PNG per figure, values
+flagged for review (`figure1_flagged_values.csv`; contains participant
+IDs, so it is not shared), and cached posterior summaries (`cache/`).
+Each figure's section shows the saved PNG and the values behind it.
+
+To add a figure: write a `make_figureN()` function in a new section, add a
+`fig_sizes` entry, then call it and `save_figure()` in that section.
+
+# Packages
+
+```{r}
 required_packages <- c("dplyr", "tidyr", "ggplot2", "patchwork", "brms",
                        "posterior", "ragg", "scales")
 not_installed <- required_packages[!sapply(required_packages, requireNamespace,
@@ -48,15 +58,13 @@ suppressPackageStartupMessages({
   library(ggplot2)
   library(patchwork)
 })
+```
 
-# ---- Settings ---------------------------------------------------------
+# Settings
 
-# Figures to build (numbers given on the command line override this)
+```{r}
+# Figures to build
 figures_to_make <- 1:5
-cli_figures <- suppressWarnings(as.integer(commandArgs(trailingOnly = TRUE)))
-if (length(cli_figures) > 0 && !anyNA(cli_figures)) {
-  figures_to_make <- cli_figures
-}
 
 # Samples, in display order
 sample_labels <- c(
@@ -168,9 +176,11 @@ fig_sizes <- list(
 )
 png_dpi <- 300
 base_font_size <- 10
+```
 
-# ---- Shared helpers ---------------------------------------------------
+# Shared helpers
 
+```{r}
 theme_manuscript <- function() {
   theme_classic(base_size = base_font_size) +
     theme(
@@ -319,9 +329,11 @@ cached_from_fit <- function(path, cache_name, label, check, compute) {
   gc(verbose = FALSE)
   result
 }
+```
 
-# ---- Figure 1: sleep and TV distributions -----------------------------
+# Figure 1: sleep and TV distributions
 
+```{r}
 # One row per available report of each variable (each variable uses all
 # of its own reports, not only complete TV-sleep pairs), in hours
 figure1_reports <- function(samples) {
@@ -466,9 +478,23 @@ make_figure1 <- function(samples) {
     n_flagged = nrow(flagged)
   )
 }
+```
 
-# ---- Figure 2: participant-specific residual sleep SDs ----------------
+```{r, eval = 1 %in% figures_to_make}
+samples <- load_samples()
+fig1 <- make_figure1(samples)
+save_figure(fig1$plot, "figure1_distributions", fig_sizes$figure1)
+message("\nFigure 1 summaries (hours):")
+print(as.data.frame(fig1$stats[, c("sample", "variable", "n", "median", "q1", "q3", "min", "max")]))
+```
 
+```{r, eval = 1 %in% figures_to_make, echo = FALSE, out.width = "100%"}
+knitr::include_graphics(file.path(out_dir, "figure1_distributions.png"))
+```
+
+# Figure 2: participant-specific residual sleep SDs
+
+```{r}
 check_model_1b <- function(fit, key) {
   label <- sample_labels[[key]]
   if (!inherits(fit, "brmsfit")) {
@@ -576,9 +602,31 @@ make_figure2 <- function() {
 
   list(plot = plot, summaries = summaries)
 }
+```
 
-# ---- Figure 3: within- and between-person TV coefficients -------------
+```{r, eval = 2 %in% figures_to_make}
+fig2 <- make_figure2()
+save_figure(fig2$plot, "figure2_residual_sd", fig_sizes$figure2)
+message("\nFigure 2 residual SD posterior means (minutes):")
+print(as.data.frame(
+  fig2$summaries %>%
+    group_by(sample) %>%
+    summarise(
+      participants = n(),
+      min = min(mean), median = median(mean), max = max(mean),
+      widest_interval = max(upper - lower),
+      .groups = "drop"
+    )
+))
+```
 
+```{r, eval = 2 %in% figures_to_make, echo = FALSE, out.width = "100%"}
+knitr::include_graphics(file.path(out_dir, "figure2_residual_sd.png"))
+```
+
+# Figure 3: within- and between-person TV coefficients
+
+```{r}
 check_model_2b <- function(fit, key) {
   label <- sample_labels[[key]]
   if (!inherits(fit, "brmsfit")) {
@@ -700,9 +748,22 @@ make_figure3 <- function() {
 
   list(plot = plots[[1]] + plots[[2]] + plot_layout(ncol = 2), summaries = summaries)
 }
+```
 
-# ---- Figure 4: cross-wave stability (Model 3b) -------------------------
+```{r, eval = 3 %in% figures_to_make}
+fig3 <- make_figure3()
+save_figure(fig3$plot, "figure3_tv_sleep_associations", fig_sizes$figure3)
+message("\nFigure 3 TV coefficients (minutes of sleep per hour of TV):")
+print(as.data.frame(arrange(fig3$summaries, effect, desc(sample))))
+```
 
+```{r, eval = 3 %in% figures_to_make, echo = FALSE, out.width = "100%"}
+knitr::include_graphics(file.path(out_dir, "figure3_tv_sleep_associations.png"))
+```
+
+# Figure 4: cross-wave stability (Model 3b)
+
+```{r}
 check_model_3b <- function(fit) {
   if (!inherits(fit, "brmsfit")) {
     stop(model_3b_path, " is not a brmsfit.", call. = FALSE)
@@ -834,9 +895,22 @@ make_figure4 <- function() {
 
   list(plot = plot, summaries = summaries)
 }
+```
 
-# ---- Figure 5: cohort comparison (Model 3c) ---------------------------
+```{r, eval = 4 %in% figures_to_make}
+fig4 <- make_figure4()
+save_figure(fig4$plot, "figure4_cross_wave_stability", fig_sizes$figure4)
+message("\nFigure 4 Model 3b correlations:")
+print(as.data.frame(fig4$summaries[, c("outcome", "n_draws", "mean", "lower", "upper")]))
+```
 
+```{r, eval = 4 %in% figures_to_make, echo = FALSE, out.width = "100%"}
+knitr::include_graphics(file.path(out_dir, "figure4_cross_wave_stability.png"))
+```
+
+# Figure 5: cohort comparison (Model 3c)
+
+```{r}
 # The draws column for one parameter and cohort, e.g. "b_cohortMIDUS2" or
 # "cor_id__Intercept:cohortMIDUS2__sigma_Intercept:cohortMIDUS2"
 cohort_parameter <- function(variables, prefix, cohort) {
@@ -983,55 +1057,21 @@ make_figure5 <- function() {
     guides(color = guide_legend(reverse = TRUE))
   list(plot = plot, summaries = summaries)
 }
+```
 
-# ---- Run --------------------------------------------------------------
+```{r, eval = 5 %in% figures_to_make}
+fig5 <- make_figure5()
+save_figure(fig5$plot, "figure5_cohort_comparison", fig_sizes$figure5)
+message("\nFigure 5 Model 3c cohort parameters:")
+print(as.data.frame(arrange(fig5$summaries, key, desc(sample))))
+```
 
-message("Building figures: ", paste(figures_to_make, collapse = ", "))
+```{r, eval = 5 %in% figures_to_make, echo = FALSE, out.width = "100%"}
+knitr::include_graphics(file.path(out_dir, "figure5_cohort_comparison.png"))
+```
 
-if (1 %in% figures_to_make) {
-  samples <- load_samples()
-  fig1 <- make_figure1(samples)
-  save_figure(fig1$plot, "figure1_distributions", fig_sizes$figure1)
-  message("\nFigure 1 summaries (hours):")
-  print(as.data.frame(fig1$stats[, c("sample", "variable", "n", "median", "q1", "q3", "min", "max")]))
-}
+# Session info
 
-if (2 %in% figures_to_make) {
-  fig2 <- make_figure2()
-  save_figure(fig2$plot, "figure2_residual_sd", fig_sizes$figure2)
-  message("\nFigure 2 residual SD posterior means (minutes):")
-  print(as.data.frame(
-    fig2$summaries %>%
-      group_by(sample) %>%
-      summarise(
-        participants = n(),
-        min = min(mean), median = median(mean), max = max(mean),
-        widest_interval = max(upper - lower),
-        .groups = "drop"
-      )
-  ))
-}
-
-if (3 %in% figures_to_make) {
-  fig3 <- make_figure3()
-  save_figure(fig3$plot, "figure3_tv_sleep_associations", fig_sizes$figure3)
-  message("\nFigure 3 TV coefficients (minutes of sleep per hour of TV):")
-  print(as.data.frame(arrange(fig3$summaries, effect, desc(sample))))
-}
-
-if (4 %in% figures_to_make) {
-  fig4 <- make_figure4()
-  save_figure(fig4$plot, "figure4_cross_wave_stability", fig_sizes$figure4)
-  message("\nFigure 4 Model 3b correlations:")
-  print(as.data.frame(fig4$summaries[, c("outcome", "n_draws", "mean", "lower", "upper")]))
-}
-
-if (5 %in% figures_to_make) {
-  fig5 <- make_figure5()
-  save_figure(fig5$plot, "figure5_cohort_comparison", fig_sizes$figure5)
-  message("\nFigure 5 Model 3c cohort parameters:")
-  print(as.data.frame(arrange(fig5$summaries, key, desc(sample))))
-}
-
-writeLines(capture.output(sessionInfo()), file.path(out_dir, "session_info.txt"))
-message("Wrote ", file.path(out_dir, "session_info.txt"))
+```{r}
+sessionInfo()
+```

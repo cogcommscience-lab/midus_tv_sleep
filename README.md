@@ -66,8 +66,8 @@ In `cross_wave/`:
   mean sleep duration and mean TV viewing across the diary week, in each
   sample (not preregistered). Uses the saved sleep Model 1b fits.
 
-The figure script is a plain R script (`paper_figures.R`); its outputs
-(PDF and PNG figures) are in `paper_figures/figures/`.
+The figure script (`paper_figures`) shows each figure in its HTML; the
+PDF and PNG files are in `paper_figures/figures/`.
 
 ## Where each result comes from
 
@@ -92,7 +92,7 @@ Every reported value is printed in one of these scripts' knitted HTML.
 | Model 3c: MIDUS 2 vs. MIDUS Refresher 1 cohort comparison (RQ3) | `cross_wave/Model3_cohort_m2_mr` |
 | Models 4a and 4b: cross-wave and cross-cohort TV–sleep comparisons (RQ4) | `cross_wave/Model4_cross_cohort` |
 | Reliability of person-mean sleep and TV viewing | `cross_wave/Reliability_sleep_tv` |
-| Figures 1–5 | `paper_figures/paper_figures.R` |
+| Figures 1–5 | `paper_figures/paper_figures` |
 
 ## Data
 
@@ -128,13 +128,12 @@ script's folder, so nothing needs editing.
    `Model3_stability_m2_m3_all_available.Rmd`, which compares its estimates
    with the panel-only fits when they exist.
 3. Knit `descriptives/descriptives.Rmd` (needs only step 1).
-4. Run `paper_figures/paper_figures.R` from its folder
-   (`Rscript paper_figures.R`). It reads the fitted models from step 2.
+4. Knit `paper_figures/paper_figures.Rmd`. It reads the fitted models
+   from step 2.
 
 Fitted models are cached next to the scripts, so re-knitting reloads them
 instead of refitting. A first run of a modeling script can take several
-hours. R and package versions are listed at the end of each HTML (for the
-figures, in `paper_figures/figures/session_info.txt`).
+hours. R and package versions are listed at the end of each HTML.
 
 ## License
 
